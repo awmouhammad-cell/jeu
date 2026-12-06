@@ -149,11 +149,12 @@ Config.Prestige = {
 }
 
 function Config.PrestigeCost(p: number): number
+	p = math.clamp(p, 0, Config.MaxPrestige)
 	return math.floor(Config.Prestige.BaseCost * Config.Prestige.CostMult ^ p)
 end
 
 function Config.PrestigeMult(p: number): number
-	return Config.Prestige.MultPerPrestige ^ p
+	return Config.Prestige.MultPerPrestige ^ math.clamp(p, 0, Config.MaxPrestige)
 end
 
 function Config.PrestigeTickets(p: number): number
@@ -253,6 +254,7 @@ Config.RuneRollBaseCost = 400
 Config.RuneFuseAmount = 5
 
 function Config.RuneRollCost(prestige: number): number
+	prestige = math.clamp(prestige, 0, Config.MaxPrestige)
 	return math.floor(Config.RuneRollBaseCost * 4 ^ prestige * Config.EventMod("RuneCost"))
 end
 
@@ -393,12 +395,31 @@ Config.Admins = { "monopix55" }
 ---------------------------------------------------------------------
 local SUFFIXES = { "", "k", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc" }
 
+-- Limites de sécurité (au-delà, les nombres deviennent "infinis" et cassent tout)
+Config.MaxPrestige = 250
+Config.MaxNumber = 1e300
+
+-- Ramène n'importe quel nombre dans une plage sûre (jamais NaN ni infini)
+function Config.Safe(n: any, max: number?): number
+	if type(n) ~= "number" or n ~= n then
+		return 0
+	end
+	local m = max or Config.MaxNumber
+	return math.clamp(n, -m, m)
+end
+
 function Config.Format(n: number): string
-	if n ~= n then
+	if type(n) ~= "number" or n ~= n then
 		return "0"
+	end
+	if n == math.huge then
+		return "∞"
+	elseif n == -math.huge then
+		return "-∞"
 	end
 	local neg = n < 0
 	n = math.abs(n)
+	local original = n
 	if n < 1000 then
 		local s = tostring(math.floor(n))
 		return if neg then "-" .. s else s
@@ -408,9 +429,13 @@ function Config.Format(n: number): string
 		n /= 1000
 		i += 1
 	end
+	if n >= 1000 then
+		-- plus grand que le dernier suffixe : notation scientifique
+		return (if neg then "-" else "") .. string.format("%.2e", original)
+	end
 	local s
 	if n >= 100 then
-		s = string.format("%d", math.floor(n))
+		s = tostring(math.floor(n))
 	elseif n >= 10 then
 		s = string.format("%.1f", math.floor(n * 10) / 10)
 	else

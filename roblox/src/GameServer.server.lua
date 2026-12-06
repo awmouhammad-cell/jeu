@@ -94,6 +94,14 @@ local function reconcile(data: any): Config.Data
 		end
 	end
 	data.Runes = migrated
+	-- réparation des données cassées (nombres infinis / trop grands)
+	data.Coins = Config.Safe(data.Coins)
+	data.TotalCoins = Config.Safe(data.TotalCoins)
+	data.Prestige = math.clamp(math.floor(Config.Safe(data.Prestige)), 0, Config.MaxPrestige)
+	data.Tickets = math.clamp(math.floor(Config.Safe(data.Tickets)), 0, 1e9)
+	for k, v in data.Stats do
+		data.Stats[k] = Config.Safe(v)
+	end
 	return data
 end
 
@@ -143,7 +151,8 @@ local function saveData(player: Player)
 	if not s or not s.Loaded or not store then
 		return
 	end
-	local data = s.Data
+	local data = reconcile(s.Data) -- jamais de nombre infini dans la sauvegarde
+	s.Data = data
 	pcall(function()
 		local ds = store :: DataStore
 		ds:SetAsync("p_" .. player.UserId, data)
@@ -224,9 +233,10 @@ local function addStat(s: Session, stat: string, amount: number)
 end
 
 local function addCoins(s: Session, amount: number)
-	s.Data.Coins += amount
-	s.Data.TotalCoins += amount
-	addStat(s, "Collected", amount)
+	amount = Config.Safe(amount)
+	s.Data.Coins = Config.Safe(s.Data.Coins + amount)
+	s.Data.TotalCoins = Config.Safe(s.Data.TotalCoins + amount)
+	s.Data.Stats.Collected = Config.Safe((s.Data.Stats.Collected or 0) + amount)
 end
 
 local function plotChestPos(s: Session): Vector3?
@@ -549,6 +559,9 @@ end
 function Actions.Prestige(player: Player, s: Session)
 	local data = s.Data
 	local cost = Config.PrestigeCost(data.Prestige)
+	if data.Prestige >= Config.MaxPrestige then
+		return false, "Prestige maximum atteint !"
+	end
 	if data.Coins < cost then
 		return false, "Il te faut " .. Config.Format(cost) .. " pièces"
 	end
@@ -732,12 +745,13 @@ function Actions.Admin(player: Player, s: Session, cmd: any, targetName: any, va
 	end
 	local data = ts.Data
 	local v = tonumber(value) or 0
+	v = Config.Safe(v)
 	if cmd == "Coins" then
 		addCoins(ts, v)
 	elseif cmd == "Tickets" then
-		data.Tickets += math.floor(v)
+		data.Tickets = math.clamp(data.Tickets + math.floor(v), 0, 1e9)
 	elseif cmd == "Prestige" then
-		data.Prestige = math.max(0, math.floor(v))
+		data.Prestige = math.clamp(math.floor(v), 0, Config.MaxPrestige)
 		data.Stats.Prestige = data.Prestige
 		ts.HP = Config.ChestMaxHP(data)
 	elseif cmd == "MaxUpgrades" then

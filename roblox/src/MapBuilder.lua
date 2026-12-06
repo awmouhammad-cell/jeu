@@ -58,7 +58,8 @@ end
 ---------------------------------------------------------------------
 local function buildLighting()
 	Lighting.ClockTime = 14.5
-	Lighting.Brightness = 3
+	Lighting.Brightness = 2.2
+	Lighting.ExposureCompensation = -0.25
 	Lighting.Ambient = Color3.fromRGB(110, 100, 150)
 	Lighting.OutdoorAmbient = Color3.fromRGB(175, 165, 225)
 	Lighting.EnvironmentDiffuseScale = 0.6
@@ -74,12 +75,12 @@ local function buildLighting()
 		end
 	end
 	local atm = Instance.new("Atmosphere")
-	atm.Density = 0.3
+	atm.Density = 0.22
 	atm.Offset = 0.15
 	atm.Color = Color3.fromRGB(205, 190, 255)
 	atm.Decay = Color3.fromRGB(130, 100, 225)
-	atm.Glare = 0.3
-	atm.Haze = 1.4
+	atm.Glare = 0
+	atm.Haze = 0.6
 	atm.Parent = Lighting
 
 	local sky = Instance.new("Sky")
@@ -88,19 +89,19 @@ local function buildLighting()
 	sky.Parent = Lighting
 
 	local bloom = Instance.new("BloomEffect")
-	bloom.Intensity = 0.8
-	bloom.Size = 30
-	bloom.Threshold = 0.9
+	bloom.Intensity = 0.35
+	bloom.Size = 20
+	bloom.Threshold = 1.2
 	bloom.Parent = Lighting
 
 	local cc = Instance.new("ColorCorrectionEffect")
-	cc.Saturation = 0.3
-	cc.Contrast = 0.1
-	cc.Brightness = 0.03
+	cc.Saturation = 0.25
+	cc.Contrast = 0.12
+	cc.Brightness = 0
 	cc.Parent = Lighting
 
 	local rays = Instance.new("SunRaysEffect")
-	rays.Intensity = 0.07
+	rays.Intensity = 0.03
 	rays.Spread = 0.7
 	rays.Parent = Lighting
 
@@ -211,7 +212,7 @@ local function buildChest(parent: Instance, base: CFrame): Model
 		CFrame = base * CFrame.new(0, 0.45, 0) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = C.Neon,
 		Material = Enum.Material.Neon,
-		Transparency = 0.25,
+		Transparency = 0.55,
 		CanCollide = false,
 	})
 	ring.Name = "Halo"

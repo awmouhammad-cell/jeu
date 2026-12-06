@@ -1488,7 +1488,7 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 	local target = data.Coins
 	displayedCoins += (target - displayedCoins) * math.min(1, dt * 10)
-	if math.abs(target - displayedCoins) < 1 then
+	if displayedCoins ~= displayedCoins or math.abs(displayedCoins) == math.huge or math.abs(target - displayedCoins) < math.max(1, math.abs(target) * 1e-6) then
 		displayedCoins = target
 	end
 	coinText.Text = fmt(displayedCoins)
@@ -1885,7 +1885,7 @@ RunService.RenderStepped:Connect(function(dt)
 		crystal.CFrame = crystalBase * CFrame.new(0, math.sin(clock * 1.5) * 0.8, 0) * CFrame.Angles(0, clock, 0)
 	end
 	if halo then
-		halo.Transparency = 0.25 + math.sin(clock * 3) * 0.15
+		halo.Transparency = 0.55 + math.sin(clock * 3) * 0.15
 	end
 end)
 

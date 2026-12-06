@@ -149,11 +149,12 @@ Config.Prestige = {
 }
 
 function Config.PrestigeCost(p: number): number
+	p = math.clamp(p, 0, Config.MaxPrestige)
 	return math.floor(Config.Prestige.BaseCost * Config.Prestige.CostMult ^ p)
 end
 
 function Config.PrestigeMult(p: number): number
-	return Config.Prestige.MultPerPrestige ^ p
+	return Config.Prestige.MultPerPrestige ^ math.clamp(p, 0, Config.MaxPrestige)
 end
 
 function Config.PrestigeTickets(p: number): number
@@ -253,6 +254,7 @@ Config.RuneRollBaseCost = 400
 Config.RuneFuseAmount = 5
 
 function Config.RuneRollCost(prestige: number): number
+	prestige = math.clamp(prestige, 0, Config.MaxPrestige)
 	return math.floor(Config.RuneRollBaseCost * 4 ^ prestige * Config.EventMod("RuneCost"))
 end
 
@@ -393,12 +395,31 @@ Config.Admins = { "monopix55" }
 ---------------------------------------------------------------------
 local SUFFIXES = { "", "k", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc" }
 
+-- Limites de sécurité (au-delà, les nombres deviennent "infinis" et cassent tout)
+Config.MaxPrestige = 250
+Config.MaxNumber = 1e300
+
+-- Ramène n'importe quel nombre dans une plage sûre (jamais NaN ni infini)
+function Config.Safe(n: any, max: number?): number
+	if type(n) ~= "number" or n ~= n then
+		return 0
+	end
+	local m = max or Config.MaxNumber
+	return math.clamp(n, -m, m)
+end
+
 function Config.Format(n: number): string
-	if n ~= n then
+	if type(n) ~= "number" or n ~= n then
 		return "0"
+	end
+	if n == math.huge then
+		return "∞"
+	elseif n == -math.huge then
+		return "-∞"
 	end
 	local neg = n < 0
 	n = math.abs(n)
+	local original = n
 	if n < 1000 then
 		local s = tostring(math.floor(n))
 		return if neg then "-" .. s else s
@@ -408,9 +429,13 @@ function Config.Format(n: number): string
 		n /= 1000
 		i += 1
 	end
+	if n >= 1000 then
+		-- plus grand que le dernier suffixe : notation scientifique
+		return (if neg then "-" else "") .. string.format("%.2e", original)
+	end
 	local s
 	if n >= 100 then
-		s = string.format("%d", math.floor(n))
+		s = tostring(math.floor(n))
 	elseif n >= 10 then
 		s = string.format("%.1f", math.floor(n * 10) / 10)
 	else
@@ -635,6 +660,14 @@ local function reconcile(data: any): Config.Data
 		end
 	end
 	data.Runes = migrated
+	-- réparation des données cassées (nombres infinis / trop grands)
+	data.Coins = Config.Safe(data.Coins)
+	data.TotalCoins = Config.Safe(data.TotalCoins)
+	data.Prestige = math.clamp(math.floor(Config.Safe(data.Prestige)), 0, Config.MaxPrestige)
+	data.Tickets = math.clamp(math.floor(Config.Safe(data.Tickets)), 0, 1e9)
+	for k, v in data.Stats do
+		data.Stats[k] = Config.Safe(v)
+	end
 	return data
 end
 
@@ -684,7 +717,8 @@ local function saveData(player: Player)
 	if not s or not s.Loaded or not store then
 		return
 	end
-	local data = s.Data
+	local data = reconcile(s.Data) -- jamais de nombre infini dans la sauvegarde
+	s.Data = data
 	pcall(function()
 		local ds = store :: DataStore
 		ds:SetAsync("p_" .. player.UserId, data)
@@ -765,9 +799,10 @@ local function addStat(s: Session, stat: string, amount: number)
 end
 
 local function addCoins(s: Session, amount: number)
-	s.Data.Coins += amount
-	s.Data.TotalCoins += amount
-	addStat(s, "Collected", amount)
+	amount = Config.Safe(amount)
+	s.Data.Coins = Config.Safe(s.Data.Coins + amount)
+	s.Data.TotalCoins = Config.Safe(s.Data.TotalCoins + amount)
+	s.Data.Stats.Collected = Config.Safe((s.Data.Stats.Collected or 0) + amount)
 end
 
 local function plotChestPos(s: Session): Vector3?
@@ -1090,6 +1125,9 @@ end
 function Actions.Prestige(player: Player, s: Session)
 	local data = s.Data
 	local cost = Config.PrestigeCost(data.Prestige)
+	if data.Prestige >= Config.MaxPrestige then
+		return false, "Prestige maximum atteint !"
+	end
 	if data.Coins < cost then
 		return false, "Il te faut " .. Config.Format(cost) .. " pièces"
 	end
@@ -1273,12 +1311,13 @@ function Actions.Admin(player: Player, s: Session, cmd: any, targetName: any, va
 	end
 	local data = ts.Data
 	local v = tonumber(value) or 0
+	v = Config.Safe(v)
 	if cmd == "Coins" then
 		addCoins(ts, v)
 	elseif cmd == "Tickets" then
-		data.Tickets += math.floor(v)
+		data.Tickets = math.clamp(data.Tickets + math.floor(v), 0, 1e9)
 	elseif cmd == "Prestige" then
-		data.Prestige = math.max(0, math.floor(v))
+		data.Prestige = math.clamp(math.floor(v), 0, Config.MaxPrestige)
 		data.Stats.Prestige = data.Prestige
 		ts.HP = Config.ChestMaxHP(data)
 	elseif cmd == "MaxUpgrades" then
@@ -1770,7 +1809,8 @@ end
 ---------------------------------------------------------------------
 local function buildLighting()
 	Lighting.ClockTime = 14.5
-	Lighting.Brightness = 3
+	Lighting.Brightness = 2.2
+	Lighting.ExposureCompensation = -0.25
 	Lighting.Ambient = Color3.fromRGB(110, 100, 150)
 	Lighting.OutdoorAmbient = Color3.fromRGB(175, 165, 225)
 	Lighting.EnvironmentDiffuseScale = 0.6
@@ -1786,12 +1826,12 @@ local function buildLighting()
 		end
 	end
 	local atm = Instance.new("Atmosphere")
-	atm.Density = 0.3
+	atm.Density = 0.22
 	atm.Offset = 0.15
 	atm.Color = Color3.fromRGB(205, 190, 255)
 	atm.Decay = Color3.fromRGB(130, 100, 225)
-	atm.Glare = 0.3
-	atm.Haze = 1.4
+	atm.Glare = 0
+	atm.Haze = 0.6
 	atm.Parent = Lighting
 
 	local sky = Instance.new("Sky")
@@ -1800,19 +1840,19 @@ local function buildLighting()
 	sky.Parent = Lighting
 
 	local bloom = Instance.new("BloomEffect")
-	bloom.Intensity = 0.8
-	bloom.Size = 30
-	bloom.Threshold = 0.9
+	bloom.Intensity = 0.35
+	bloom.Size = 20
+	bloom.Threshold = 1.2
 	bloom.Parent = Lighting
 
 	local cc = Instance.new("ColorCorrectionEffect")
-	cc.Saturation = 0.3
-	cc.Contrast = 0.1
-	cc.Brightness = 0.03
+	cc.Saturation = 0.25
+	cc.Contrast = 0.12
+	cc.Brightness = 0
 	cc.Parent = Lighting
 
 	local rays = Instance.new("SunRaysEffect")
-	rays.Intensity = 0.07
+	rays.Intensity = 0.03
 	rays.Spread = 0.7
 	rays.Parent = Lighting
 
@@ -1923,7 +1963,7 @@ local function buildChest(parent: Instance, base: CFrame): Model
 		CFrame = base * CFrame.new(0, 0.45, 0) * CFrame.Angles(0, 0, math.rad(90)),
 		Color = C.Neon,
 		Material = Enum.Material.Neon,
-		Transparency = 0.25,
+		Transparency = 0.55,
 		CanCollide = false,
 	})
 	ring.Name = "Halo"
@@ -3813,7 +3853,7 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 	local target = data.Coins
 	displayedCoins += (target - displayedCoins) * math.min(1, dt * 10)
-	if math.abs(target - displayedCoins) < 1 then
+	if displayedCoins ~= displayedCoins or math.abs(displayedCoins) == math.huge or math.abs(target - displayedCoins) < math.max(1, math.abs(target) * 1e-6) then
 		displayedCoins = target
 	end
 	coinText.Text = fmt(displayedCoins)
@@ -4210,7 +4250,7 @@ RunService.RenderStepped:Connect(function(dt)
 		crystal.CFrame = crystalBase * CFrame.new(0, math.sin(clock * 1.5) * 0.8, 0) * CFrame.Angles(0, clock, 0)
 	end
 	if halo then
-		halo.Transparency = 0.25 + math.sin(clock * 3) * 0.15
+		halo.Transparency = 0.55 + math.sin(clock * 3) * 0.15
 	end
 end)
 
