@@ -2284,10 +2284,45 @@ local function buildHub(parent: Instance)
 end
 
 ---------------------------------------------------------------------
+-- Streaming : la parcelle et le classement sont toujours envoyés en entier aux joueurs
+-- (sinon, avec StreamingEnabled, un morceau du coffre pourrait manquer chez le client)
+local function setupStreaming(world: Instance)
+	pcall(function()
+		for _, plot in world:WaitForChild("Parcelles"):GetChildren() do
+			if plot:IsA("Model") then
+				plot.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+			end
+		end
+		for _, m in world:GetDescendants() do
+			if m:IsA("Model") and m.ModelStreamingMode == Enum.ModelStreamingMode.Default then
+				m.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+			end
+		end
+	end)
+end
+
 function MapBuilder.Build()
-	local old = workspace:FindFirstChild("Monde")
-	if old then
-		old:Destroy()
+	-- Si une map "Monde" a déjà été collée dans Workspace (pour la modifier à la main
+	-- dans Studio), on la garde au lieu de la reconstruire.
+	local existing = workspace:FindFirstChild("Monde")
+	local existingPlots = existing and existing:FindFirstChild("Parcelles")
+	if existing and existingPlots and #existingPlots:GetChildren() > 0 then
+		if not Lighting:FindFirstChildOfClass("Atmosphere") then
+			buildLighting()
+		end
+		local list = {}
+		for i = 1, #existingPlots:GetChildren() do
+			local plot = existingPlots:FindFirstChild("Parcelle" .. i)
+			if plot then
+				plot:SetAttribute("Owner", 0)
+				table.insert(list, plot)
+			end
+		end
+		setupStreaming(existing)
+		return existing, list
+	end
+	if existing then
+		existing:Destroy()
 	end
 	local world = Instance.new("Folder")
 	world.Name = "Monde"
@@ -2359,6 +2394,7 @@ function MapBuilder.Build()
 		end
 	end
 
+	setupStreaming(world)
 	return world, list
 end
 
