@@ -1,4 +1,5 @@
--- GameServer : logique du jeu côté serveur (données, coffre, pièces, achats, prestige...)
+-- GameServer : logique du jeu côté serveur (données, parcelles, coffres, pièces,
+-- achats, prestige, talents, runes, événements, admin).
 -- Le serveur fait foi : le client ne fait qu'afficher et demander.
 
 local Players = game:GetService("Players")
@@ -13,10 +14,10 @@ local Config = require(Shared:WaitForChild("Config"))
 local MapBuilder = require(script:WaitForChild("MapBuilder"))
 
 ---------------------------------------------------------------------
--- Construction de la map
+-- Map
 ---------------------------------------------------------------------
-local world, chestModel = MapBuilder.Build()
-local chestPos = chestModel:GetPivot().Position
+local world, plotList = MapBuilder.Build()
+local plotOwner: { [Model]: Player } = {}
 
 ---------------------------------------------------------------------
 -- Remotes
@@ -30,8 +31,10 @@ local function remote(name: string, isFunction: boolean?): any
 	return r
 end
 local HitChest = remote("HitChest")
+local HitMeteor = remote("HitMeteor")
 local Collect = remote("Collect")
 local SpawnCoins = remote("SpawnCoins")
+local SpawnMeteor = remote("SpawnMeteor")
 local DataSync = remote("DataSync")
 local ChestFx = remote("ChestFx")
 local Notify = remote("Notify")
@@ -58,6 +61,7 @@ local function defaultData(): Config.Data
 		Upgrades = {},
 		Talents = {},
 		Runes = {},
+		Equipped = {},
 		Stats = {},
 		QuestIndex = 1,
 		PotionUntil = 0,
@@ -75,20 +79,41 @@ local function reconcile(data: any): Config.Data
 			data[k] = v
 		end
 	end
+	-- migration : anciennes runes stockées par rareté seule ("Epic" -> "Coins_3")
+	local migrated = {}
+	for key, count in data.Runes do
+		if string.find(key, "_") then
+			migrated[key] = (migrated[key] or 0) + count
+		else
+			for i, r in Config.Rarities do
+				if r.Id == key then
+					local k = Config.RuneKey("Coins", i)
+					migrated[k] = (migrated[k] or 0) + count
+				end
+			end
+		end
+	end
+	data.Runes = migrated
 	return data
 end
+
+type Meteor = { Hits: number, Expires: number }
 
 type Session = {
 	Data: Config.Data,
 	Loaded: boolean,
+	Plot: Model?,
 	HP: number,
-	Pending: { [string]: number }, -- id -> valeur des pièces au sol
+	Pending: { [string]: number },
 	PendingCount: number,
 	DropTimer: number,
 	AutoTimer: number,
+	MeteorTimer: number,
+	Meteors: { [string]: Meteor },
 	HitBucket: number,
 	Dirty: boolean,
 	SyncAt: number,
+	PlayStart: number,
 	Leaderstat: NumberValue?,
 	PrestigeStat: IntValue?,
 }
@@ -101,14 +126,15 @@ local function loadData(player: Player): Config.Data
 	end
 	for _ = 1, 2 do
 		local ok, res = pcall(function()
-			return (store :: DataStore):GetAsync("p_" .. player.UserId)
+			local ds = store :: DataStore
+			return ds:GetAsync("p_" .. player.UserId)
 		end)
 		if ok then
 			return reconcile(res)
 		end
 		task.wait(0.5)
 	end
-	warn("[CoffreInfini] Chargement impossible pour", player.Name)
+	warn("[CoffreInfini] Chargement impossible pour", player.Name, "(active l'accès API dans Studio pour sauvegarder)")
 	return defaultData()
 end
 
@@ -133,7 +159,33 @@ local function saveData(player: Player)
 end
 
 ---------------------------------------------------------------------
--- Synchronisation vers le client
+-- Admins
+---------------------------------------------------------------------
+local function isAdmin(player: Player): boolean
+	if RunService:IsStudio() then
+		return true
+	end
+	if game.CreatorType == Enum.CreatorType.User and player.UserId == game.CreatorId then
+		return true
+	end
+	if game.CreatorType == Enum.CreatorType.Group then
+		local ok, rank = pcall(function()
+			return player:GetRankInGroup(game.CreatorId)
+		end)
+		if ok and rank >= 254 then
+			return true
+		end
+	end
+	for _, name in Config.Admins do
+		if string.lower(name) == string.lower(player.Name) then
+			return true
+		end
+	end
+	return false
+end
+
+---------------------------------------------------------------------
+-- Synchronisation
 ---------------------------------------------------------------------
 local function markDirty(player: Player)
 	local s = sessions[player]
@@ -177,47 +229,60 @@ local function addCoins(s: Session, amount: number)
 	addStat(s, "Collected", amount)
 end
 
+local function plotChestPos(s: Session): Vector3?
+	local plot = s.Plot
+	local chest = plot and plot:FindFirstChild("Coffre") :: Model?
+	return chest and chest:GetPivot().Position
+end
+
 ---------------------------------------------------------------------
--- Coffre & pièces
+-- Pièces
 ---------------------------------------------------------------------
-local function dropCoins(player: Player, count: number, ignoreLimit: boolean?)
+-- origin : position de départ (nil = le coffre) ; forceGolden : pièces dorées garanties
+local function dropCoins(player: Player, count: number, ignoreLimit: boolean?, origin: Vector3?, forceGolden: boolean?)
 	local s = sessions[player]
-	if not s or not s.Loaded then
+	if not s or not s.Loaded or not s.Plot then
 		return
 	end
 	local data = s.Data
 	local limit = Config.CoinLimit(data)
 	if ignoreLimit then
-		limit += count
+		limit = s.PendingCount + count
 	end
 	local now = os.time()
 	local value = Config.CoinValue(data, now)
 	local jackpot = Config.JackpotChance(data)
+	local jackpotMult = Config.JackpotMult(data)
+	local double = 0.05 * Config.Talent(data, "Double")
 	local batch = {}
-	for _ = 1, count do
+	local n = count
+	if not ignoreLimit and math.random() < double then
+		n += 1
+	end
+	for _ = 1, n do
 		if s.PendingCount >= limit then
 			break
 		end
-		local id = HttpService:GenerateGUID(false):sub(1, 8)
-		local golden = math.random() < jackpot
-		local v = if golden then value * Config.Chest.JackpotMultiplier else value
+		local id = HttpService:GenerateGUID(false):sub(1, 10)
+		local golden = forceGolden or math.random() < jackpot
+		local v = if golden then value * jackpotMult else value
 		s.Pending[id] = v
 		s.PendingCount += 1
 		table.insert(batch, { id, v, golden })
 	end
 	if #batch > 0 then
-		SpawnCoins:FireClient(player, batch)
+		SpawnCoins:FireClient(player, batch, origin)
 		markDirty(player)
 	end
 end
 
 local function hitChest(player: Player, isAuto: boolean)
 	local s = sessions[player]
-	if not s or not s.Loaded then
+	if not s or not s.Loaded or not s.Plot then
 		return
 	end
 	local data = s.Data
-	local dmg = Config.UpgradeValue(data, "Power")
+	local dmg = Config.Damage(data)
 	local crit = math.random() < 0.05 * Config.Talent(data, "Crit")
 	if crit then
 		dmg *= 2
@@ -234,26 +299,28 @@ local function hitChest(player: Player, isAuto: boolean)
 		addStat(s, "ChestsOpened", 1)
 		dropCoins(player, Config.Chest.BreakBurst + 4 * Config.Talent(data, "Burst"), true)
 	end
-	ChestFx:FireClient(player, dmg, crit, broke)
+	ChestFx:FireClient(player, dmg, crit, broke, isAuto)
 	markDirty(player)
+end
+
+local function canHit(player: Player, s: Session, pos: Vector3?): boolean
+	if s.HitBucket < 1 or not pos then
+		return false
+	end
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hrp or (hrp.Position - pos).Magnitude > Config.Chest.MaxHitDistance then
+		return false
+	end
+	s.HitBucket -= 1
+	return true
 end
 
 HitChest.OnServerEvent:Connect(function(player: Player)
 	local s = sessions[player]
-	if not s or not s.Loaded then
-		return
+	if s and s.Loaded and canHit(player, s, plotChestPos(s)) then
+		hitChest(player, false)
 	end
-	-- anti auto-clicker abusif
-	if s.HitBucket < 1 then
-		return
-	end
-	local char = player.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not hrp or (hrp.Position - chestPos).Magnitude > Config.Chest.MaxHitDistance then
-		return
-	end
-	s.HitBucket -= 1
-	hitChest(player, false)
 end)
 
 Collect.OnServerEvent:Connect(function(player: Player, ids: any)
@@ -265,7 +332,7 @@ Collect.OnServerEvent:Connect(function(player: Player, ids: any)
 	local n = 0
 	for _, id in ids do
 		n += 1
-		if n > 200 then
+		if n > 300 then
 			break
 		end
 		if type(id) == "string" then
@@ -284,9 +351,172 @@ Collect.OnServerEvent:Connect(function(player: Player, ids: any)
 end)
 
 ---------------------------------------------------------------------
--- Actions du joueur (achats, prestige, talents, runes, quêtes)
+-- Météores (événement "Pluie de météores")
+---------------------------------------------------------------------
+local METEOR_HITS = 6
+
+local function spawnMeteor(player: Player)
+	local s = sessions[player]
+	if not s or not s.Plot then
+		return
+	end
+	local origin = (s.Plot :: Model):FindFirstChild("SpawnPoint") :: BasePart
+	local center = (s.Plot :: Model):FindFirstChild("Coffre") :: Model
+	if not origin or not center then
+		return
+	end
+	local a = math.random() * math.pi * 2
+	local r = math.random(16, 36)
+	local pos = center:GetPivot().Position * Vector3.new(1, 0, 1) + Vector3.new(math.cos(a) * r, 2.5, math.sin(a) * r)
+	local id = HttpService:GenerateGUID(false):sub(1, 8)
+	s.Meteors[id] = { Hits = 0, Expires = os.clock() + 40 }
+	SpawnMeteor:FireClient(player, id, pos, METEOR_HITS)
+end
+
+HitMeteor.OnServerEvent:Connect(function(player: Player, id: any, pos: any)
+	local s = sessions[player]
+	if not s or not s.Loaded or type(id) ~= "string" or typeof(pos) ~= "Vector3" then
+		return
+	end
+	local m = s.Meteors[id]
+	if not m or os.clock() > m.Expires then
+		return
+	end
+	if not canHit(player, s, pos) then
+		return
+	end
+	m.Hits += 1
+	if m.Hits >= METEOR_HITS then
+		s.Meteors[id] = nil
+		dropCoins(player, 12 + 2 * s.Data.Prestige, true, pos, true)
+		notify(player, "☄️ Météore brisé : pluie de pièces dorées !", "reward")
+	end
+end)
+
+---------------------------------------------------------------------
+-- Événements toutes les heures
+---------------------------------------------------------------------
+local function setEvent(id: string?, duration: number?)
+	Config.CurrentEvent = id
+	local now = os.time()
+	remotes:SetAttribute("EventId", id or "")
+	remotes:SetAttribute("EventEnds", if id then now + (duration or Config.Events.Duration) else 0)
+	if id then
+		local e = Config.EventById[id]
+		for _, p in Players:GetPlayers() do
+			notify(p, e.Icon .. " ÉVÉNEMENT : " .. e.Name .. " ! " .. e.Desc, "event")
+		end
+	end
+	for p in sessions do
+		markDirty(p)
+	end
+end
+
+remotes:SetAttribute("EventId", "")
+remotes:SetAttribute("EventEnds", 0)
+remotes:SetAttribute("NextEvent", os.time() + Config.Events.FirstDelay)
+
+task.spawn(function()
+	local lastId: string? = nil
+	while true do
+		task.wait(1)
+		local now = os.time()
+		local ends = remotes:GetAttribute("EventEnds") or 0
+		if Config.CurrentEvent and now >= ends then
+			setEvent(nil)
+			for _, p in Players:GetPlayers() do
+				notify(p, "L'événement est terminé. Prochain dans " .. math.floor(((remotes:GetAttribute("NextEvent") or now) - now) / 60) .. " min", "info")
+			end
+		end
+		local nextAt = remotes:GetAttribute("NextEvent") or 0
+		if now >= nextAt then
+			remotes:SetAttribute("NextEvent", now + Config.Events.Interval)
+			-- évite de tirer deux fois le même événement à la suite
+			local pool = {}
+			for _, e in Config.Events.List do
+				if e.Id ~= lastId then
+					table.insert(pool, e.Id)
+				end
+			end
+			lastId = pool[math.random(1, #pool)]
+			setEvent(lastId)
+		end
+	end
+end)
+
+---------------------------------------------------------------------
+-- Runes
+---------------------------------------------------------------------
+local function countEquipped(data: Config.Data, key: string): number
+	local n = 0
+	for _, k in data.Equipped do
+		if k == key then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function runeScore(key: string): number
+	local rt, tier = Config.ParseRune(key)
+	if not rt then
+		return 0
+	end
+	return tier * 10 + (if rt.Id == "Coins" then 5 else 0)
+end
+
+local function equipBest(data: Config.Data)
+	local pool = {}
+	for key, count in data.Runes do
+		for _ = 1, count do
+			table.insert(pool, key)
+		end
+	end
+	table.sort(pool, function(a, b)
+		return runeScore(a) > runeScore(b)
+	end)
+	data.Equipped = {}
+	for i = 1, math.min(#pool, Config.RuneSlots(data)) do
+		table.insert(data.Equipped, pool[i])
+	end
+end
+
+local function cleanEquipped(data: Config.Data)
+	local slots = Config.RuneSlots(data)
+	local kept = {}
+	local used: { [string]: number } = {}
+	for _, key in data.Equipped do
+		used[key] = (used[key] or 0) + 1
+		if #kept < slots and used[key] <= (data.Runes[key] or 0) then
+			table.insert(kept, key)
+		end
+	end
+	data.Equipped = kept
+end
+
+local function rollOne(data: Config.Data): string
+	local weights, total = Config.RarityWeights(data)
+	local roll = math.random() * total
+	local tier = 1
+	for i in Config.Rarities do
+		roll -= weights[i]
+		if roll <= 0 then
+			tier = i
+			break
+		end
+	end
+	local rt = Config.RuneTypes[math.random(1, #Config.RuneTypes)]
+	return Config.RuneKey(rt.Id, tier)
+end
+
+---------------------------------------------------------------------
+-- Actions du joueur
 ---------------------------------------------------------------------
 local Actions = {}
+
+function Actions.Ready(player: Player, s: Session)
+	return true
+end
 
 function Actions.BuyUpgrade(player: Player, s: Session, id: any, mode: any)
 	local u = Config.UpgradeById[id]
@@ -322,7 +552,7 @@ function Actions.Prestige(player: Player, s: Session)
 	if data.Coins < cost then
 		return false, "Il te faut " .. Config.Format(cost) .. " pièces"
 	end
-	local tickets = Config.PrestigeTickets(data.Prestige)
+	local tickets = Config.PrestigeTickets(data.Prestige) + Config.Talent(data, "TicketHunter")
 	data.Prestige += 1
 	data.Tickets += tickets
 	data.Coins = 0
@@ -346,43 +576,101 @@ function Actions.BuyTalent(player: Player, s: Session, id: any)
 		return false, "Niveau maximum"
 	end
 	if t.Requires and (data.Talents[t.Requires] or 0) < 1 then
-		return false, "Débloque d'abord " .. Config.TalentById[t.Requires].Name
+		return false, "Débloque d'abord : " .. Config.TalentById[t.Requires].Name
 	end
-	if data.Tickets < t.Cost then
-		return false, "Pas assez de tickets"
+	local cost = Config.TalentCost(t, lvl)
+	if data.Tickets < cost then
+		return false, "Il te faut " .. cost .. " tickets"
 	end
-	data.Tickets -= t.Cost
+	data.Tickets -= cost
 	data.Talents[id] = lvl + 1
+	addStat(s, "TalentsBought", 1)
 	return true
 end
 
-function Actions.RollRune(player: Player, s: Session)
+function Actions.RollRune(player: Player, s: Session, amount: any)
 	local data = s.Data
-	local cost = Config.RuneRollCost(data.Prestige)
+	local n = if amount == 5 then 5 else 1
+	local cost = Config.RuneRollCost(data.Prestige) * n
 	if data.Coins < cost then
 		return false, "Il te faut " .. Config.Format(cost) .. " pièces"
 	end
 	data.Coins -= cost
-	local luck = Config.RuneLuck(data)
-	local total = 0
-	local weights = {}
-	for i, r in Config.Rarities do
-		local w = if i == 1 then r.Weight else r.Weight * luck
-		weights[i] = w
-		total += w
+	local results = {}
+	local hadAny = next(data.Runes) ~= nil
+	for _ = 1, n do
+		local key = rollOne(data)
+		data.Runes[key] = (data.Runes[key] or 0) + 1
+		table.insert(results, key)
 	end
-	local roll = math.random() * total
-	local picked = Config.Rarities[1]
-	for i, r in Config.Rarities do
-		roll -= weights[i]
-		if roll <= 0 then
-			picked = r
-			break
+	addStat(s, "RunesRolled", n)
+	-- on équipe automatiquement si des emplacements sont libres
+	if not hadAny or #data.Equipped < Config.RuneSlots(data) then
+		for _, key in results do
+			if #data.Equipped < Config.RuneSlots(data) then
+				table.insert(data.Equipped, key)
+			end
 		end
 	end
-	data.Runes[picked.Id] = (data.Runes[picked.Id] or 0) + 1
-	addStat(s, "RunesRolled", 1)
-	return true, picked.Id
+	return true, results
+end
+
+function Actions.EquipRune(player: Player, s: Session, key: any)
+	local data = s.Data
+	if type(key) ~= "string" or not data.Runes[key] then
+		return false
+	end
+	local eq = countEquipped(data, key)
+	if eq < data.Runes[key] and #data.Equipped < Config.RuneSlots(data) then
+		table.insert(data.Equipped, key)
+		return true
+	end
+	if eq > 0 then
+		local i = table.find(data.Equipped, key)
+		if i then
+			table.remove(data.Equipped, i)
+		end
+		return true
+	end
+	return false, "Plus d'emplacement libre"
+end
+
+function Actions.UnequipSlot(player: Player, s: Session, index: any)
+	local data = s.Data
+	if type(index) == "number" and data.Equipped[index] then
+		table.remove(data.Equipped, index)
+		return true
+	end
+	return false
+end
+
+function Actions.EquipBest(player: Player, s: Session)
+	equipBest(s.Data)
+	return true
+end
+
+function Actions.FuseRune(player: Player, s: Session, key: any)
+	local data = s.Data
+	if type(key) ~= "string" then
+		return false
+	end
+	local rt, tier = Config.ParseRune(key)
+	if not rt or tier >= #Config.Rarities then
+		return false, "Impossible de fusionner"
+	end
+	if (data.Runes[key] or 0) < Config.RuneFuseAmount then
+		return false, "Il te faut " .. Config.RuneFuseAmount .. " runes identiques"
+	end
+	data.Runes[key] -= Config.RuneFuseAmount
+	if data.Runes[key] <= 0 then
+		data.Runes[key] = nil
+	end
+	local newKey = Config.RuneKey(rt.Id, tier + 1)
+	data.Runes[newKey] = (data.Runes[newKey] or 0) + 1
+	cleanEquipped(data)
+	addStat(s, "RunesFused", 1)
+	notify(player, "✨ Fusion réussie : " .. rt.Name .. " " .. Config.Rarities[tier + 1].Name .. " !", "reward")
+	return true, newKey
 end
 
 function Actions.ClaimQuest(player: Player, s: Session)
@@ -420,6 +708,83 @@ function Actions.BuyProduct(player: Player, s: Session, key: any)
 	return false
 end
 
+-- Panneau admin
+function Actions.Admin(player: Player, s: Session, cmd: any, targetName: any, value: any)
+	if not isAdmin(player) then
+		return false, "Tu n'es pas admin"
+	end
+	local target = player
+	if type(targetName) == "string" and targetName ~= "" then
+		target = nil :: any
+		for _, p in Players:GetPlayers() do
+			if string.lower(p.Name):sub(1, #targetName) == string.lower(targetName) or string.lower(p.DisplayName):sub(1, #targetName) == string.lower(targetName) then
+				target = p
+				break
+			end
+		end
+		if not target then
+			return false, "Joueur introuvable"
+		end
+	end
+	local ts = sessions[target]
+	if not ts then
+		return false, "Données pas chargées"
+	end
+	local data = ts.Data
+	local v = tonumber(value) or 0
+	if cmd == "Coins" then
+		addCoins(ts, v)
+	elseif cmd == "Tickets" then
+		data.Tickets += math.floor(v)
+	elseif cmd == "Prestige" then
+		data.Prestige = math.max(0, math.floor(v))
+		data.Stats.Prestige = data.Prestige
+		ts.HP = Config.ChestMaxHP(data)
+	elseif cmd == "MaxUpgrades" then
+		for _, u in Config.Upgrades do
+			data.Upgrades[u.Id] = u.Max
+		end
+	elseif cmd == "MaxTalents" then
+		for _, t in Config.Talents do
+			data.Talents[t.Id] = t.Max
+		end
+	elseif cmd == "Mythic" then
+		for _, rt in Config.RuneTypes do
+			local k = Config.RuneKey(rt.Id, #Config.Rarities)
+			data.Runes[k] = (data.Runes[k] or 0) + 1
+		end
+		equipBest(data)
+	elseif cmd == "Potion" then
+		data.PotionUntil = math.max(data.PotionUntil, os.time()) + Config.Shop.PotionDuration
+	elseif cmd == "Reset" then
+		ts.Data = defaultData()
+		ts.Pending = {}
+		ts.PendingCount = 0
+		ts.HP = Config.ChestMaxHP(ts.Data)
+	elseif cmd == "Event" then
+		if type(value) == "string" and Config.EventById[value] then
+			setEvent(value)
+		else
+			return false, "Événement inconnu"
+		end
+	elseif cmd == "StopEvent" then
+		setEvent(nil)
+	elseif cmd == "Meteor" then
+		spawnMeteor(target)
+	elseif cmd == "Announce" then
+		for _, p in Players:GetPlayers() do
+			notify(p, "📢 " .. tostring(value):sub(1, 120), "event")
+		end
+	else
+		return false, "Commande inconnue"
+	end
+	sync(target)
+	if target ~= player then
+		notify(target, "Un admin a modifié tes données (" .. tostring(cmd) .. ")", "info")
+	end
+	return true
+end
+
 Action.OnServerInvoke = function(player: Player, name: any, ...: any)
 	local s = sessions[player]
 	if not s or not s.Loaded or type(name) ~= "string" then
@@ -454,7 +819,6 @@ local function grantProduct(player: Player, key: string)
 		data.PotionUntil = math.max(data.PotionUntil, now) + Config.Shop.PotionDuration
 		notify(player, "🧪 Potion x2 activée !", "reward")
 	elseif key == "CoinPack" then
-		-- environ 10 minutes de gains : 1 pièce / seconde * 600
 		local amount = Config.CoinValue(data, now) * 600
 		addCoins(s, amount)
 		notify(player, "💰 +" .. Config.Format(amount) .. " pièces !", "reward")
@@ -496,6 +860,57 @@ MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player, passI
 end)
 
 ---------------------------------------------------------------------
+-- Parcelles
+---------------------------------------------------------------------
+local function setPlotSign(plot: Model, text: string)
+	local sign = plot:FindFirstChild("Enseigne")
+	local bb = sign and sign:FindFirstChild("Nom")
+	local lbl = bb and bb:FindFirstChild("Texte") :: TextLabel?
+	if lbl then
+		lbl.Text = text
+	end
+end
+
+local function assignPlot(player: Player): Model?
+	for _, plot in plotList do
+		if not plotOwner[plot] then
+			plotOwner[plot] = player
+			plot:SetAttribute("Owner", player.UserId)
+			setPlotSign(plot, "Coffre de " .. player.DisplayName)
+			player:SetAttribute("Plot", plot.Name)
+			return plot
+		end
+	end
+	return nil
+end
+
+local function releasePlot(player: Player)
+	for plot, owner in plotOwner do
+		if owner == player then
+			plotOwner[plot] = nil
+			plot:SetAttribute("Owner", 0)
+			setPlotSign(plot, "Parcelle libre")
+		end
+	end
+end
+
+local function placeCharacter(player: Player)
+	local s = sessions[player]
+	local char = player.Character
+	if not s or not s.Plot or not char then
+		return
+	end
+	local sp = (s.Plot :: Model):FindFirstChild("SpawnPoint") :: BasePart?
+	if sp then
+		-- regarde vers le coffre
+		local chest = (s.Plot :: Model):FindFirstChild("Coffre") :: Model
+		local pos = sp.Position + Vector3.new(0, 4, 0)
+		local look = chest:GetPivot().Position
+		char:PivotTo(CFrame.lookAt(pos, Vector3.new(look.X, pos.Y, look.Z)))
+	end
+end
+
+---------------------------------------------------------------------
 -- Connexion / déconnexion
 ---------------------------------------------------------------------
 local function onPlayerAdded(player: Player)
@@ -509,8 +924,15 @@ local function onPlayerAdded(player: Player)
 	prest.Parent = ls
 	ls.Parent = player
 
+	player:SetAttribute("IsAdmin", isAdmin(player))
+	local plot = assignPlot(player)
+	if not plot then
+		notify(player, "Le serveur est plein, plus de parcelle libre :(", "info")
+	end
+
 	local data = loadData(player)
 	if not player.Parent then
+		releasePlot(player)
 		return
 	end
 	if Config.Shop.VipGamepassId ~= 0 then
@@ -522,21 +944,34 @@ local function onPlayerAdded(player: Player)
 		end
 	end
 	data.Stats.Prestige = data.Prestige
+	if #data.Equipped == 0 and next(data.Runes) then
+		equipBest(data)
+	end
+	cleanEquipped(data)
 
 	sessions[player] = {
 		Data = data,
 		Loaded = true,
+		Plot = plot,
 		HP = Config.ChestMaxHP(data),
 		Pending = {},
 		PendingCount = 0,
 		DropTimer = 0,
 		AutoTimer = 0,
+		MeteorTimer = 0,
+		Meteors = {},
 		HitBucket = Config.Chest.MaxHitsPerSecond,
 		Dirty = true,
 		SyncAt = 0,
+		PlayStart = os.time(),
 		Leaderstat = coins,
 		PrestigeStat = prest,
 	}
+	player.CharacterAdded:Connect(function()
+		task.wait(0.1)
+		placeCharacter(player)
+	end)
+	placeCharacter(player)
 	sync(player)
 end
 
@@ -547,49 +982,47 @@ end
 
 Players.PlayerRemoving:Connect(function(player)
 	saveData(player)
+	releasePlot(player)
 	sessions[player] = nil
 end)
 
 game:BindToClose(function()
-	if RunService:IsStudio() then
-		task.wait(1)
-	end
 	for _, p in Players:GetPlayers() do
 		task.spawn(saveData, p)
 	end
 	task.wait(3)
 end)
 
--- Le client demande une synchro complète quand il est prêt
-function Actions.Ready(player: Player, s: Session)
-	return true
-end
-
 ---------------------------------------------------------------------
--- Boucle de jeu : chutes automatiques, frappes auto, synchro
+-- Boucle de jeu
 ---------------------------------------------------------------------
 RunService.Heartbeat:Connect(function(dt)
 	local now = os.clock()
+	local meteorsOn = Config.CurrentEvent ~= nil and Config.EventById[Config.CurrentEvent].Meteors == true
 	for player, s in sessions do
-		if s.Loaded then
-			-- recharge du seau anti-triche
+		if s.Loaded and s.Plot then
 			s.HitBucket = math.min(Config.Chest.MaxHitsPerSecond, s.HitBucket + dt * Config.Chest.MaxHitsPerSecond)
 
-			-- chutes automatiques
 			s.DropTimer += dt
-			local interval = Config.UpgradeValue(s.Data, "Speed")
-			if s.DropTimer >= interval then
+			if s.DropTimer >= Config.DropInterval(s.Data) then
 				s.DropTimer = 0
 				dropCoins(player, 1)
 			end
 
-			-- main fantôme (talent)
 			local auto = Config.Talent(s.Data, "Auto")
 			if auto > 0 then
 				s.AutoTimer += dt
 				if s.AutoTimer >= 1 / auto then
 					s.AutoTimer = 0
 					hitChest(player, true)
+				end
+			end
+
+			if meteorsOn then
+				s.MeteorTimer += dt
+				if s.MeteorTimer >= 25 then
+					s.MeteorTimer = 0
+					spawnMeteor(player)
 				end
 			end
 
@@ -600,7 +1033,6 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 end)
 
--- Sauvegarde automatique toutes les 2 minutes
 task.spawn(function()
 	while true do
 		task.wait(120)
@@ -611,9 +1043,9 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------------
--- Classement mondial (panneau "Classement")
+-- Classement mondial (panneau du hub)
 ---------------------------------------------------------------------
-local boardPart = world:FindFirstChild("Panneaux"):FindFirstChild("Classement"):FindFirstChild("Ecran") :: BasePart
+local boardPart = world:FindFirstChild("Hub"):FindFirstChild("Classement"):FindFirstChild("Classement"):FindFirstChild("Ecran") :: BasePart
 
 local function buildLeaderboardGui()
 	local gui = Instance.new("SurfaceGui")
@@ -626,7 +1058,7 @@ local function buildLeaderboardGui()
 	gui.Parent = boardPart
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(1, 0, 0.13, 0)
+	title.Size = UDim2.new(1, 0, 0.12, 0)
 	title.Position = UDim2.new(0, 0, 0.02, 0)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.FredokaOne
@@ -640,8 +1072,8 @@ local function buildLeaderboardGui()
 
 	local list = Instance.new("Frame")
 	list.Name = "Liste"
-	list.Size = UDim2.new(0.9, 0, 0.8, 0)
-	list.Position = UDim2.new(0.05, 0, 0.17, 0)
+	list.Size = UDim2.new(0.9, 0, 0.82, 0)
+	list.Position = UDim2.new(0.05, 0, 0.16, 0)
 	list.BackgroundTransparency = 1
 	list.Parent = gui
 	local layout = Instance.new("UIListLayout")
@@ -700,7 +1132,8 @@ local function refreshLeaderboard()
 	local ok = false
 	if topStore then
 		ok = pcall(function()
-			local pages = (topStore :: OrderedDataStore):GetSortedAsync(false, 10)
+			local ts = topStore :: OrderedDataStore
+			local pages = ts:GetSortedAsync(false, 10)
 			for _, item in pages:GetCurrentPage() do
 				local userId = tonumber(item.key) or 0
 				local name = nameCache[userId]
@@ -716,7 +1149,6 @@ local function refreshLeaderboard()
 		end)
 	end
 	if not ok or #entries == 0 then
-		-- Hors ligne / Studio sans API : classement du serveur actuel
 		entries = {}
 		for p, s in sessions do
 			table.insert(entries, { name = p.DisplayName, value = s.Data.TotalCoins })

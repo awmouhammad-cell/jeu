@@ -161,8 +161,9 @@ function Config.PrestigeTickets(p: number): number
 end
 
 ---------------------------------------------------------------------
--- Talents (arbre hexagonal, payés en tickets, gardés au prestige)
--- Q,R = coordonnées hexagonales pour l'affichage
+-- Talents (arbre en nid d'abeille, payés en tickets, gardés au prestige)
+-- Q,R = coordonnées hexagonales (axiales). Requires = talent parent.
+-- Coût d'un niveau = Cost + niveau actuel * CostStep
 ---------------------------------------------------------------------
 export type Talent = {
 	Id: string,
@@ -171,22 +172,42 @@ export type Talent = {
 	Icon: string,
 	Max: number,
 	Cost: number,
+	CostStep: number,
 	Requires: string?,
 	Q: number,
 	R: number,
 	Color: Color3,
+	Effect: (number) -> string,
 }
 
+local function plusPct(per: number): (number) -> string
+	return function(l: number)
+		return "+" .. tostring(per * l) .. "%"
+	end
+end
+
 Config.Talents = {
-	{ Id = "Root", Name = "Racines", Desc = "+15% de pièces", Icon = "🌳", Max = 1, Cost = 1, Requires = nil, Q = 0, R = 0, Color = Color3.fromRGB(70, 200, 90) },
-	{ Id = "Clover", Name = "Trèfle", Desc = "+10% de pièces par niveau", Icon = "☘️", Max = 5, Cost = 1, Requires = "Root", Q = 1, R = -1, Color = Color3.fromRGB(60, 200, 80) },
-	{ Id = "Golden", Name = "Trèfle doré", Desc = "+1% de chance de jackpot par niveau", Icon = "🌟", Max = 3, Cost = 1, Requires = "Root", Q = -1, R = 0, Color = Color3.fromRGB(240, 200, 30) },
-	{ Id = "Crit", Name = "Coup critique", Desc = "+5% de chance de double dégât", Icon = "💥", Max = 4, Cost = 1, Requires = "Root", Q = 0, R = 1, Color = Color3.fromRGB(240, 90, 60) },
-	{ Id = "Auto", Name = "Main fantôme", Desc = "Frappe auto : +1 coup/s par niveau", Icon = "👻", Max = 3, Cost = 2, Requires = "Golden", Q = -2, R = 0, Color = Color3.fromRGB(160, 120, 255) },
-	{ Id = "SuperMagnet", Name = "Super aimant", Desc = "+25% de portée d'aimant", Icon = "🧲", Max = 3, Cost = 1, Requires = "Clover", Q = 1, R = -2, Color = Color3.fromRGB(60, 160, 255) },
-	{ Id = "BigLimit", Name = "Grand trésor", Desc = "+6 pièces max au sol", Icon = "💰", Max = 4, Cost = 1, Requires = "SuperMagnet", Q = 2, R = -2, Color = Color3.fromRGB(255, 170, 40) },
-	{ Id = "Burst", Name = "Explosion", Desc = "+4 pièces quand le coffre s'ouvre", Icon = "🎆", Max = 5, Cost = 1, Requires = "Crit", Q = -1, R = 2, Color = Color3.fromRGB(255, 90, 170) },
-	{ Id = "RuneLuck", Name = "Chance des runes", Desc = "+15% de chance de rune rare", Icon = "🔮", Max = 5, Cost = 2, Requires = "Crit", Q = 1, R = 1, Color = Color3.fromRGB(80, 220, 230) },
+	{ Id = "Root", Name = "Racines", Desc = "Le début de tout : plus de pièces.", Icon = "🌳", Max = 1, Cost = 1, CostStep = 0, Requires = nil, Q = 0, R = 0, Color = Color3.fromRGB(70, 200, 90), Effect = plusPct(15) },
+	-- Branche Pièces (haut)
+	{ Id = "Clover", Name = "Trèfle", Desc = "Plus de pièces à chaque niveau.", Icon = "☘️", Max = 5, Cost = 1, CostStep = 1, Requires = "Root", Q = 0, R = -1, Color = Color3.fromRGB(60, 200, 80), Effect = plusPct(10) },
+	{ Id = "Legacy", Name = "Héritage", Desc = "+5% de pièces par prestige atteint, par niveau.", Icon = "👑", Max = 3, Cost = 3, CostStep = 2, Requires = "Clover", Q = 0, R = -2, Color = Color3.fromRGB(255, 190, 40), Effect = function(l) return "+" .. 5 * l .. "% / prestige" end },
+	{ Id = "TicketHunter", Name = "Chasseur de tickets", Desc = "Tickets en plus à chaque prestige.", Icon = "🎟️", Max = 3, Cost = 2, CostStep = 2, Requires = "Clover", Q = -1, R = -1, Color = Color3.fromRGB(255, 110, 160), Effect = function(l) return "+" .. l .. " ticket(s)" end },
+	-- Branche Aimant (haut droite)
+	{ Id = "SuperMagnet", Name = "Super aimant", Desc = "Attire les pièces de plus loin.", Icon = "🧲", Max = 3, Cost = 1, CostStep = 1, Requires = "Root", Q = 1, R = -1, Color = Color3.fromRGB(60, 160, 255), Effect = plusPct(25) },
+	{ Id = "BigLimit", Name = "Grand trésor", Desc = "Plus de pièces peuvent rester au sol.", Icon = "💰", Max = 4, Cost = 1, CostStep = 1, Requires = "SuperMagnet", Q = 2, R = -2, Color = Color3.fromRGB(255, 170, 40), Effect = function(l) return "+" .. 6 * l .. " pièces max" end },
+	-- Branche Force (droite)
+	{ Id = "Crit", Name = "Coup critique", Desc = "Chance d'infliger double dégât.", Icon = "💥", Max = 4, Cost = 1, CostStep = 1, Requires = "Root", Q = 1, R = 0, Color = Color3.fromRGB(240, 90, 60), Effect = plusPct(5) },
+	{ Id = "Burst", Name = "Explosion", Desc = "Plus de pièces quand le coffre s'ouvre.", Icon = "🎆", Max = 5, Cost = 1, CostStep = 1, Requires = "Crit", Q = 2, R = -1, Color = Color3.fromRGB(255, 90, 170), Effect = function(l) return "+" .. 4 * l .. " pièces" end },
+	{ Id = "Auto", Name = "Main fantôme", Desc = "Frappe le coffre toute seule.", Icon = "👻", Max = 3, Cost = 2, CostStep = 2, Requires = "Crit", Q = 2, R = 0, Color = Color3.fromRGB(160, 120, 255), Effect = function(l) return l .. " coup(s)/s" end },
+	-- Branche Vitesse (bas droite)
+	{ Id = "Rapid", Name = "Pluie d'or", Desc = "Les pièces tombent plus vite.", Icon = "⚡", Max = 5, Cost = 1, CostStep = 1, Requires = "Root", Q = 0, R = 1, Color = Color3.fromRGB(255, 220, 50), Effect = function(l) return "-" .. 8 * l .. "% de délai" end },
+	{ Id = "Double", Name = "Pièces jumelles", Desc = "Chance qu'une pièce tombe en double.", Icon = "🪙", Max = 4, Cost = 2, CostStep = 1, Requires = "Rapid", Q = 1, R = 1, Color = Color3.fromRGB(255, 200, 80), Effect = plusPct(5) },
+	-- Branche Chance (gauche)
+	{ Id = "Golden", Name = "Trèfle doré", Desc = "Plus de chance de pièce dorée (jackpot).", Icon = "🌟", Max = 3, Cost = 1, CostStep = 1, Requires = "Root", Q = -1, R = 0, Color = Color3.fromRGB(240, 200, 30), Effect = plusPct(1) },
+	{ Id = "Fortune", Name = "Fortune", Desc = "Les pièces dorées valent plus.", Icon = "💎", Max = 3, Cost = 2, CostStep = 2, Requires = "Golden", Q = -2, R = 0, Color = Color3.fromRGB(90, 220, 255), Effect = function(l) return "jackpot x" .. 10 + 5 * l end },
+	-- Branche Runes (bas gauche)
+	{ Id = "RuneLuck", Name = "Chance des runes", Desc = "Runes rares plus fréquentes.", Icon = "🔮", Max = 5, Cost = 1, CostStep = 1, Requires = "Root", Q = -1, R = 1, Color = Color3.fromRGB(80, 220, 230), Effect = plusPct(15) },
+	{ Id = "RuneSlot", Name = "Emplacement de rune", Desc = "Équipe une rune de plus.", Icon = "💠", Max = 2, Cost = 3, CostStep = 3, Requires = "RuneLuck", Q = -2, R = 2, Color = Color3.fromRGB(170, 90, 255), Effect = function(l) return "+" .. l .. " emplacement(s)" end },
 } :: { Talent }
 
 Config.TalentById = {} :: { [string]: Talent }
@@ -194,23 +215,58 @@ for _, t in Config.Talents do
 	Config.TalentById[t.Id] = t
 end
 
+function Config.TalentCost(t: Talent, level: number): number
+	return t.Cost + level * t.CostStep
+end
+
 ---------------------------------------------------------------------
--- Runes (tirage aléatoire avec des pièces, gardées au prestige)
+-- Runes : tirées avec des pièces, gardées au prestige.
+-- Chaque rune a un TYPE (effet) et une RARETÉ (puissance).
+-- On les équipe dans des emplacements ; 5 runes identiques = 1 de la rareté au-dessus.
 ---------------------------------------------------------------------
-export type Rarity = { Id: string, Name: string, Weight: number, Mult: number, Color: Color3 }
+export type Rarity = { Id: string, Name: string, Weight: number, Color: Color3 }
 
 Config.Rarities = {
-	{ Id = "Common", Name = "Commune", Weight = 60, Mult = 1.1, Color = Color3.fromRGB(190, 190, 205) },
-	{ Id = "Rare", Name = "Rare", Weight = 25, Mult = 1.25, Color = Color3.fromRGB(70, 160, 255) },
-	{ Id = "Epic", Name = "Épique", Weight = 10, Mult = 1.5, Color = Color3.fromRGB(170, 90, 255) },
-	{ Id = "Legendary", Name = "Légendaire", Weight = 4, Mult = 2, Color = Color3.fromRGB(255, 190, 30) },
-	{ Id = "Mythic", Name = "Mythique", Weight = 1, Mult = 3, Color = Color3.fromRGB(255, 60, 120) },
+	{ Id = "Common", Name = "Commune", Weight = 60, Color = Color3.fromRGB(190, 195, 215) },
+	{ Id = "Rare", Name = "Rare", Weight = 25, Color = Color3.fromRGB(70, 160, 255) },
+	{ Id = "Epic", Name = "Épique", Weight = 10, Color = Color3.fromRGB(170, 90, 255) },
+	{ Id = "Legendary", Name = "Légendaire", Weight = 4, Color = Color3.fromRGB(255, 190, 30) },
+	{ Id = "Mythic", Name = "Mythique", Weight = 1, Color = Color3.fromRGB(255, 60, 120) },
 } :: { Rarity }
 
+export type RuneType = { Id: string, Name: string, Icon: string, Values: { number }, Format: (number) -> string }
+
+Config.RuneTypes = {
+	{ Id = "Coins", Name = "Rune de richesse", Icon = "🪙", Values = { 1.1, 1.25, 1.5, 2, 3 }, Format = function(v) return "x" .. v .. " pièces" end },
+	{ Id = "Luck", Name = "Rune de chance", Icon = "🍀", Values = { 0.005, 0.01, 0.02, 0.035, 0.06 }, Format = function(v) return "+" .. v * 100 .. "% jackpot" end },
+	{ Id = "Speed", Name = "Rune du vent", Icon = "🌪️", Values = { 0.04, 0.08, 0.12, 0.18, 0.25 }, Format = function(v) return "-" .. v * 100 .. "% délai" end },
+	{ Id = "Magnet", Name = "Rune d'attraction", Icon = "🧲", Values = { 0.1, 0.2, 0.35, 0.55, 0.8 }, Format = function(v) return "+" .. v * 100 .. "% aimant" end },
+	{ Id = "Power", Name = "Rune de force", Icon = "🔥", Values = { 0.1, 0.25, 0.5, 1, 2 }, Format = function(v) return "+" .. v * 100 .. "% dégâts" end },
+} :: { RuneType }
+
+Config.RuneTypeById = {} :: { [string]: RuneType }
+for _, r in Config.RuneTypes do
+	Config.RuneTypeById[r.Id] = r
+end
+
 Config.RuneRollBaseCost = 400
+Config.RuneFuseAmount = 5
 
 function Config.RuneRollCost(prestige: number): number
-	return math.floor(Config.RuneRollBaseCost * 4 ^ prestige)
+	return math.floor(Config.RuneRollBaseCost * 4 ^ prestige * Config.EventMod("RuneCost"))
+end
+
+-- clé d'une rune : "Type_Tier" (ex : "Coins_3" = rune de richesse épique)
+function Config.RuneKey(typeId: string, tier: number): string
+	return typeId .. "_" .. tier
+end
+
+function Config.ParseRune(key: string): (RuneType?, number)
+	local t, tier = string.match(key, "^(%a+)_(%d)$")
+	if not t then
+		return nil, 0
+	end
+	return Config.RuneTypeById[t], tonumber(tier) or 0
 end
 
 ---------------------------------------------------------------------
@@ -224,6 +280,8 @@ Config.Quests = {
 	{ Stat = "Collected", Target = 2000, Text = "Ramasse 2k pièces", Tickets = 1 },
 	{ Stat = "Prestige", Target = 1, Text = "Atteins le prestige 1", Tickets = 2 },
 	{ Stat = "RunesRolled", Target = 3, Text = "Tire 3 runes", Tickets = 1 },
+	{ Stat = "TalentsBought", Target = 3, Text = "Améliore 3 talents", Tickets = 2 },
+	{ Stat = "RunesFused", Target = 1, Text = "Fusionne une rune", Tickets = 2 },
 	{ Stat = "ChestsOpened", Target = 50, Text = "Ouvre 50 coffres", Tickets = 2 },
 	{ Stat = "Prestige", Target = 2, Text = "Atteins le prestige 2", Tickets = 3 },
 	{ Stat = "Collected", Target = 1e6, Text = "Ramasse 1M pièces", Tickets = 3 },
@@ -247,14 +305,88 @@ Config.Shop = {
 }
 
 ---------------------------------------------------------------------
--- Sons (remplace par tes propres ID rbxassetid:// si tu veux)
+-- Musique de fond (jazz). Liste de lecture aléatoire : si un ID ne marche pas,
+-- le jeu passe au suivant. Remplace-les par tes musiques préférées
+-- (Creator Store > Audio > "jazz").
+---------------------------------------------------------------------
+Config.Music = {
+	"rbxassetid://1845767723", -- Swing Is In
+	"rbxassetid://1839224708", -- Give Me A Dream
+	"rbxassetid://1838888359", -- Rio De Janeiro
+	"rbxassetid://1846395257", -- Exotique
+	"rbxassetid://1839217721", -- Gonna Be A Trumpet
+	"rbxassetid://70652843116502", -- Fresh Brew Jazz
+	"rbxassetid://138070778335004", -- Coffee Shop Music
+	"rbxassetid://118638936958413", -- Midnight Chill Jazz
+}
+Config.MusicVolume = 0.3
+
+---------------------------------------------------------------------
+-- Effets sonores (doux). Remplace par tes propres ID si tu veux.
 ---------------------------------------------------------------------
 Config.Sounds = {
-	Hit = "rbxasset://sounds/clickfast.wav",
-	Coin = "rbxasset://sounds/electronicpingshort.wav",
-	Buy = "rbxasset://sounds/electronicpingshort.wav",
-	Break = "rbxasset://sounds/collide.wav",
+	Hit = { Id = "rbxasset://sounds/action_footsteps_plastic.mp3", Volume = 0.55, Pitch = 1.25 },
+	Coin = { Id = "rbxasset://sounds/electronicpingshort.wav", Volume = 0.12, Pitch = 1.8 },
+	Buy = { Id = "rbxasset://sounds/electronicpingshort.wav", Volume = 0.25, Pitch = 1.1 },
+	UI = { Id = "rbxasset://sounds/electronicpingshort.wav", Volume = 0.1, Pitch = 2.2 },
+	Break = { Id = "rbxasset://sounds/action_jump.mp3", Volume = 0.6, Pitch = 0.8 },
 }
+
+---------------------------------------------------------------------
+-- Événements serveur : un événement aléatoire toutes les heures
+---------------------------------------------------------------------
+export type GameEvent = {
+	Id: string,
+	Name: string,
+	Desc: string,
+	Icon: string,
+	Color: Color3,
+	Coins: number?, -- multiplicateur de pièces
+	DropSpeed: number?, -- multiplicateur de vitesse des chutes
+	Jackpot: number?, -- multiplicateur de chance de jackpot
+	RuneLuck: number?, -- multiplicateur de chance des runes
+	RuneCost: number?, -- multiplicateur du prix des runes
+	Damage: number?, -- multiplicateur de dégâts
+	Meteors: boolean?, -- des météores dorés tombent sur les parcelles
+}
+
+Config.Events = {
+	Interval = 60 * 60, -- un événement toutes les heures
+	Duration = 10 * 60, -- qui dure 10 minutes
+	FirstDelay = 5 * 60, -- premier événement 5 min après l'ouverture du serveur
+	List = {
+		{ Id = "GoldRain", Name = "Pluie d'or", Desc = "x2 pièces pour tout le monde !", Icon = "🌧️", Color = Color3.fromRGB(255, 200, 30), Coins = 2 },
+		{ Id = "Frenzy", Name = "Coffre en furie", Desc = "Les pièces tombent 2x plus vite et tes coups font x2 dégâts !", Icon = "🔥", Color = Color3.fromRGB(255, 90, 50), DropSpeed = 2, Damage = 2 },
+		{ Id = "LuckyHour", Name = "Heure de chance", Desc = "x3 chance de pièces dorées !", Icon = "🍀", Color = Color3.fromRGB(60, 220, 90), Jackpot = 3 },
+		{ Id = "RuneMoon", Name = "Lune des runes", Desc = "x3 chance de runes rares et runes à -50% !", Icon = "🌙", Color = Color3.fromRGB(170, 90, 255), RuneLuck = 3, RuneCost = 0.5 },
+		{ Id = "Meteor", Name = "Pluie de météores", Desc = "Des météores dorés s'écrasent sur ta parcelle : frappe-les !", Icon = "☄️", Color = Color3.fromRGB(255, 140, 40), Meteors = true, Coins = 1.5 },
+	} :: { GameEvent },
+}
+
+Config.EventById = {} :: { [string]: GameEvent }
+for _, e in Config.Events.List do
+	Config.EventById[e.Id] = e
+end
+
+-- Événement actif (mis à jour par le serveur, et copié chez le client)
+Config.CurrentEvent = nil :: string?
+
+function Config.EventMod(field: string): number
+	local e = Config.CurrentEvent and Config.EventById[Config.CurrentEvent]
+	if e then
+		local v = (e :: any)[field]
+		if type(v) == "number" then
+			return v
+		end
+	end
+	return 1
+end
+
+---------------------------------------------------------------------
+-- Admins : noms Roblox qui ont accès au panneau admin.
+-- Le créateur du jeu est toujours admin (et tout le monde dans Studio).
+---------------------------------------------------------------------
+Config.Admins = { "monopix55" }
 
 ---------------------------------------------------------------------
 -- Formatage des grands nombres : 1.2k, 3.4M, 5.6B ...
@@ -306,6 +438,7 @@ export type Data = {
 	Upgrades: { [string]: number },
 	Talents: { [string]: number },
 	Runes: { [string]: number },
+	Equipped: { string },
 	Stats: { [string]: number },
 	QuestIndex: number,
 	PotionUntil: number,
@@ -321,31 +454,40 @@ function Config.Talent(data: Data, id: string): number
 	return data.Talents[id] or 0
 end
 
-function Config.BestRune(data: Data): Rarity?
-	local best: Rarity? = nil
-	for _, r in Config.Rarities do
-		if (data.Runes[r.Id] or 0) > 0 then
-			best = r
+function Config.RuneSlots(data: Data): number
+	return 2 + Config.Talent(data, "RuneSlot") + (if data.Prestige >= 3 then 1 else 0)
+end
+
+-- Somme (ou produit pour "Coins") des runes équipées d'un type
+function Config.RuneStat(data: Data, typeId: string): number
+	local total = if typeId == "Coins" then 1 else 0
+	for _, key in data.Equipped do
+		local rt, tier = Config.ParseRune(key)
+		if rt and rt.Id == typeId and rt.Values[tier] then
+			if typeId == "Coins" then
+				total *= rt.Values[tier]
+			else
+				total += rt.Values[tier]
+			end
 		end
 	end
-	return best
+	return total
 end
 
 function Config.CoinMultiplier(data: Data, now: number): number
 	local m = Config.PrestigeMult(data.Prestige)
-	local talentBonus = 0.15 * Config.Talent(data, "Root") + 0.10 * Config.Talent(data, "Clover")
+	local talentBonus = 0.15 * Config.Talent(data, "Root")
+		+ 0.10 * Config.Talent(data, "Clover")
+		+ 0.05 * Config.Talent(data, "Legacy") * data.Prestige
 	m *= 1 + talentBonus
-	local rune = Config.BestRune(data)
-	if rune then
-		m *= rune.Mult
-	end
+	m *= Config.RuneStat(data, "Coins")
 	if data.PotionUntil > now then
 		m *= 2
 	end
 	if data.Vip then
 		m *= 1.5
 	end
-	return m
+	return m * Config.EventMod("Coins")
 end
 
 function Config.CoinValue(data: Data, now: number): number
@@ -353,11 +495,24 @@ function Config.CoinValue(data: Data, now: number): number
 end
 
 function Config.JackpotChance(data: Data): number
-	return Config.UpgradeValue(data, "Luck") + 0.01 * Config.Talent(data, "Golden")
+	return (Config.UpgradeValue(data, "Luck") + 0.01 * Config.Talent(data, "Golden") + Config.RuneStat(data, "Luck")) * Config.EventMod("Jackpot")
+end
+
+function Config.JackpotMult(data: Data): number
+	return Config.Chest.JackpotMultiplier + 5 * Config.Talent(data, "Fortune")
+end
+
+function Config.DropInterval(data: Data): number
+	local reduce = 0.08 * Config.Talent(data, "Rapid") + Config.RuneStat(data, "Speed")
+	return math.max(0.2, Config.UpgradeValue(data, "Speed") * math.max(0.3, 1 - reduce) / Config.EventMod("DropSpeed"))
+end
+
+function Config.Damage(data: Data): number
+	return math.floor(Config.UpgradeValue(data, "Power") * (1 + Config.RuneStat(data, "Power")) * Config.EventMod("Damage"))
 end
 
 function Config.MagnetRange(data: Data): number
-	return Config.UpgradeValue(data, "Magnet") * (1 + 0.25 * Config.Talent(data, "SuperMagnet"))
+	return Config.UpgradeValue(data, "Magnet") * (1 + 0.25 * Config.Talent(data, "SuperMagnet") + Config.RuneStat(data, "Magnet"))
 end
 
 function Config.CoinLimit(data: Data): number
@@ -369,11 +524,23 @@ function Config.ChestMaxHP(data: Data): number
 end
 
 function Config.RuneLuck(data: Data): number
-	return 1 + 0.15 * Config.Talent(data, "RuneLuck") + (if data.Vip then 0.2 else 0)
+	return (1 + 0.15 * Config.Talent(data, "RuneLuck") + (if data.Vip then 0.2 else 0)) * Config.EventMod("RuneLuck")
+end
+
+-- Probabilités de chaque rareté (la chance augmente toutes les raretés sauf Commune)
+function Config.RarityWeights(data: Data): ({ number }, number)
+	local luck = Config.RuneLuck(data)
+	local w, total = {}, 0
+	for i, r in Config.Rarities do
+		w[i] = if i == 1 then r.Weight else r.Weight * luck
+		total += w[i]
+	end
+	return w, total
 end
 
 return Config
-]]></ProtectedString></Properties></Item></Item></Item><Item class="ServerScriptService" referent="RBX6"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Script" referent="RBX5"><Properties><string name="Name">GameServer</string><ProtectedString name="Source"><![CDATA[-- GameServer : logique du jeu côté serveur (données, coffre, pièces, achats, prestige...)
+]]></ProtectedString></Properties></Item></Item></Item><Item class="ServerScriptService" referent="RBX6"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Script" referent="RBX5"><Properties><string name="Name">GameServer</string><ProtectedString name="Source"><![CDATA[-- GameServer : logique du jeu côté serveur (données, parcelles, coffres, pièces,
+-- achats, prestige, talents, runes, événements, admin).
 -- Le serveur fait foi : le client ne fait qu'afficher et demander.
 
 local Players = game:GetService("Players")
@@ -388,10 +555,10 @@ local Config = require(Shared:WaitForChild("Config"))
 local MapBuilder = require(script:WaitForChild("MapBuilder"))
 
 ---------------------------------------------------------------------
--- Construction de la map
+-- Map
 ---------------------------------------------------------------------
-local world, chestModel = MapBuilder.Build()
-local chestPos = chestModel:GetPivot().Position
+local world, plotList = MapBuilder.Build()
+local plotOwner: { [Model]: Player } = {}
 
 ---------------------------------------------------------------------
 -- Remotes
@@ -405,8 +572,10 @@ local function remote(name: string, isFunction: boolean?): any
 	return r
 end
 local HitChest = remote("HitChest")
+local HitMeteor = remote("HitMeteor")
 local Collect = remote("Collect")
 local SpawnCoins = remote("SpawnCoins")
+local SpawnMeteor = remote("SpawnMeteor")
 local DataSync = remote("DataSync")
 local ChestFx = remote("ChestFx")
 local Notify = remote("Notify")
@@ -433,6 +602,7 @@ local function defaultData(): Config.Data
 		Upgrades = {},
 		Talents = {},
 		Runes = {},
+		Equipped = {},
 		Stats = {},
 		QuestIndex = 1,
 		PotionUntil = 0,
@@ -450,20 +620,41 @@ local function reconcile(data: any): Config.Data
 			data[k] = v
 		end
 	end
+	-- migration : anciennes runes stockées par rareté seule ("Epic" -> "Coins_3")
+	local migrated = {}
+	for key, count in data.Runes do
+		if string.find(key, "_") then
+			migrated[key] = (migrated[key] or 0) + count
+		else
+			for i, r in Config.Rarities do
+				if r.Id == key then
+					local k = Config.RuneKey("Coins", i)
+					migrated[k] = (migrated[k] or 0) + count
+				end
+			end
+		end
+	end
+	data.Runes = migrated
 	return data
 end
+
+type Meteor = { Hits: number, Expires: number }
 
 type Session = {
 	Data: Config.Data,
 	Loaded: boolean,
+	Plot: Model?,
 	HP: number,
-	Pending: { [string]: number }, -- id -> valeur des pièces au sol
+	Pending: { [string]: number },
 	PendingCount: number,
 	DropTimer: number,
 	AutoTimer: number,
+	MeteorTimer: number,
+	Meteors: { [string]: Meteor },
 	HitBucket: number,
 	Dirty: boolean,
 	SyncAt: number,
+	PlayStart: number,
 	Leaderstat: NumberValue?,
 	PrestigeStat: IntValue?,
 }
@@ -476,14 +667,15 @@ local function loadData(player: Player): Config.Data
 	end
 	for _ = 1, 2 do
 		local ok, res = pcall(function()
-			return (store :: DataStore):GetAsync("p_" .. player.UserId)
+			local ds = store :: DataStore
+			return ds:GetAsync("p_" .. player.UserId)
 		end)
 		if ok then
 			return reconcile(res)
 		end
 		task.wait(0.5)
 	end
-	warn("[CoffreInfini] Chargement impossible pour", player.Name)
+	warn("[CoffreInfini] Chargement impossible pour", player.Name, "(active l'accès API dans Studio pour sauvegarder)")
 	return defaultData()
 end
 
@@ -508,7 +700,33 @@ local function saveData(player: Player)
 end
 
 ---------------------------------------------------------------------
--- Synchronisation vers le client
+-- Admins
+---------------------------------------------------------------------
+local function isAdmin(player: Player): boolean
+	if RunService:IsStudio() then
+		return true
+	end
+	if game.CreatorType == Enum.CreatorType.User and player.UserId == game.CreatorId then
+		return true
+	end
+	if game.CreatorType == Enum.CreatorType.Group then
+		local ok, rank = pcall(function()
+			return player:GetRankInGroup(game.CreatorId)
+		end)
+		if ok and rank >= 254 then
+			return true
+		end
+	end
+	for _, name in Config.Admins do
+		if string.lower(name) == string.lower(player.Name) then
+			return true
+		end
+	end
+	return false
+end
+
+---------------------------------------------------------------------
+-- Synchronisation
 ---------------------------------------------------------------------
 local function markDirty(player: Player)
 	local s = sessions[player]
@@ -552,47 +770,60 @@ local function addCoins(s: Session, amount: number)
 	addStat(s, "Collected", amount)
 end
 
+local function plotChestPos(s: Session): Vector3?
+	local plot = s.Plot
+	local chest = plot and plot:FindFirstChild("Coffre") :: Model?
+	return chest and chest:GetPivot().Position
+end
+
 ---------------------------------------------------------------------
--- Coffre & pièces
+-- Pièces
 ---------------------------------------------------------------------
-local function dropCoins(player: Player, count: number, ignoreLimit: boolean?)
+-- origin : position de départ (nil = le coffre) ; forceGolden : pièces dorées garanties
+local function dropCoins(player: Player, count: number, ignoreLimit: boolean?, origin: Vector3?, forceGolden: boolean?)
 	local s = sessions[player]
-	if not s or not s.Loaded then
+	if not s or not s.Loaded or not s.Plot then
 		return
 	end
 	local data = s.Data
 	local limit = Config.CoinLimit(data)
 	if ignoreLimit then
-		limit += count
+		limit = s.PendingCount + count
 	end
 	local now = os.time()
 	local value = Config.CoinValue(data, now)
 	local jackpot = Config.JackpotChance(data)
+	local jackpotMult = Config.JackpotMult(data)
+	local double = 0.05 * Config.Talent(data, "Double")
 	local batch = {}
-	for _ = 1, count do
+	local n = count
+	if not ignoreLimit and math.random() < double then
+		n += 1
+	end
+	for _ = 1, n do
 		if s.PendingCount >= limit then
 			break
 		end
-		local id = HttpService:GenerateGUID(false):sub(1, 8)
-		local golden = math.random() < jackpot
-		local v = if golden then value * Config.Chest.JackpotMultiplier else value
+		local id = HttpService:GenerateGUID(false):sub(1, 10)
+		local golden = forceGolden or math.random() < jackpot
+		local v = if golden then value * jackpotMult else value
 		s.Pending[id] = v
 		s.PendingCount += 1
 		table.insert(batch, { id, v, golden })
 	end
 	if #batch > 0 then
-		SpawnCoins:FireClient(player, batch)
+		SpawnCoins:FireClient(player, batch, origin)
 		markDirty(player)
 	end
 end
 
 local function hitChest(player: Player, isAuto: boolean)
 	local s = sessions[player]
-	if not s or not s.Loaded then
+	if not s or not s.Loaded or not s.Plot then
 		return
 	end
 	local data = s.Data
-	local dmg = Config.UpgradeValue(data, "Power")
+	local dmg = Config.Damage(data)
 	local crit = math.random() < 0.05 * Config.Talent(data, "Crit")
 	if crit then
 		dmg *= 2
@@ -609,26 +840,28 @@ local function hitChest(player: Player, isAuto: boolean)
 		addStat(s, "ChestsOpened", 1)
 		dropCoins(player, Config.Chest.BreakBurst + 4 * Config.Talent(data, "Burst"), true)
 	end
-	ChestFx:FireClient(player, dmg, crit, broke)
+	ChestFx:FireClient(player, dmg, crit, broke, isAuto)
 	markDirty(player)
+end
+
+local function canHit(player: Player, s: Session, pos: Vector3?): boolean
+	if s.HitBucket < 1 or not pos then
+		return false
+	end
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hrp or (hrp.Position - pos).Magnitude > Config.Chest.MaxHitDistance then
+		return false
+	end
+	s.HitBucket -= 1
+	return true
 end
 
 HitChest.OnServerEvent:Connect(function(player: Player)
 	local s = sessions[player]
-	if not s or not s.Loaded then
-		return
+	if s and s.Loaded and canHit(player, s, plotChestPos(s)) then
+		hitChest(player, false)
 	end
-	-- anti auto-clicker abusif
-	if s.HitBucket < 1 then
-		return
-	end
-	local char = player.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not hrp or (hrp.Position - chestPos).Magnitude > Config.Chest.MaxHitDistance then
-		return
-	end
-	s.HitBucket -= 1
-	hitChest(player, false)
 end)
 
 Collect.OnServerEvent:Connect(function(player: Player, ids: any)
@@ -640,7 +873,7 @@ Collect.OnServerEvent:Connect(function(player: Player, ids: any)
 	local n = 0
 	for _, id in ids do
 		n += 1
-		if n > 200 then
+		if n > 300 then
 			break
 		end
 		if type(id) == "string" then
@@ -659,9 +892,172 @@ Collect.OnServerEvent:Connect(function(player: Player, ids: any)
 end)
 
 ---------------------------------------------------------------------
--- Actions du joueur (achats, prestige, talents, runes, quêtes)
+-- Météores (événement "Pluie de météores")
+---------------------------------------------------------------------
+local METEOR_HITS = 6
+
+local function spawnMeteor(player: Player)
+	local s = sessions[player]
+	if not s or not s.Plot then
+		return
+	end
+	local origin = (s.Plot :: Model):FindFirstChild("SpawnPoint") :: BasePart
+	local center = (s.Plot :: Model):FindFirstChild("Coffre") :: Model
+	if not origin or not center then
+		return
+	end
+	local a = math.random() * math.pi * 2
+	local r = math.random(16, 36)
+	local pos = center:GetPivot().Position * Vector3.new(1, 0, 1) + Vector3.new(math.cos(a) * r, 2.5, math.sin(a) * r)
+	local id = HttpService:GenerateGUID(false):sub(1, 8)
+	s.Meteors[id] = { Hits = 0, Expires = os.clock() + 40 }
+	SpawnMeteor:FireClient(player, id, pos, METEOR_HITS)
+end
+
+HitMeteor.OnServerEvent:Connect(function(player: Player, id: any, pos: any)
+	local s = sessions[player]
+	if not s or not s.Loaded or type(id) ~= "string" or typeof(pos) ~= "Vector3" then
+		return
+	end
+	local m = s.Meteors[id]
+	if not m or os.clock() > m.Expires then
+		return
+	end
+	if not canHit(player, s, pos) then
+		return
+	end
+	m.Hits += 1
+	if m.Hits >= METEOR_HITS then
+		s.Meteors[id] = nil
+		dropCoins(player, 12 + 2 * s.Data.Prestige, true, pos, true)
+		notify(player, "☄️ Météore brisé : pluie de pièces dorées !", "reward")
+	end
+end)
+
+---------------------------------------------------------------------
+-- Événements toutes les heures
+---------------------------------------------------------------------
+local function setEvent(id: string?, duration: number?)
+	Config.CurrentEvent = id
+	local now = os.time()
+	remotes:SetAttribute("EventId", id or "")
+	remotes:SetAttribute("EventEnds", if id then now + (duration or Config.Events.Duration) else 0)
+	if id then
+		local e = Config.EventById[id]
+		for _, p in Players:GetPlayers() do
+			notify(p, e.Icon .. " ÉVÉNEMENT : " .. e.Name .. " ! " .. e.Desc, "event")
+		end
+	end
+	for p in sessions do
+		markDirty(p)
+	end
+end
+
+remotes:SetAttribute("EventId", "")
+remotes:SetAttribute("EventEnds", 0)
+remotes:SetAttribute("NextEvent", os.time() + Config.Events.FirstDelay)
+
+task.spawn(function()
+	local lastId: string? = nil
+	while true do
+		task.wait(1)
+		local now = os.time()
+		local ends = remotes:GetAttribute("EventEnds") or 0
+		if Config.CurrentEvent and now >= ends then
+			setEvent(nil)
+			for _, p in Players:GetPlayers() do
+				notify(p, "L'événement est terminé. Prochain dans " .. math.floor(((remotes:GetAttribute("NextEvent") or now) - now) / 60) .. " min", "info")
+			end
+		end
+		local nextAt = remotes:GetAttribute("NextEvent") or 0
+		if now >= nextAt then
+			remotes:SetAttribute("NextEvent", now + Config.Events.Interval)
+			-- évite de tirer deux fois le même événement à la suite
+			local pool = {}
+			for _, e in Config.Events.List do
+				if e.Id ~= lastId then
+					table.insert(pool, e.Id)
+				end
+			end
+			lastId = pool[math.random(1, #pool)]
+			setEvent(lastId)
+		end
+	end
+end)
+
+---------------------------------------------------------------------
+-- Runes
+---------------------------------------------------------------------
+local function countEquipped(data: Config.Data, key: string): number
+	local n = 0
+	for _, k in data.Equipped do
+		if k == key then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function runeScore(key: string): number
+	local rt, tier = Config.ParseRune(key)
+	if not rt then
+		return 0
+	end
+	return tier * 10 + (if rt.Id == "Coins" then 5 else 0)
+end
+
+local function equipBest(data: Config.Data)
+	local pool = {}
+	for key, count in data.Runes do
+		for _ = 1, count do
+			table.insert(pool, key)
+		end
+	end
+	table.sort(pool, function(a, b)
+		return runeScore(a) > runeScore(b)
+	end)
+	data.Equipped = {}
+	for i = 1, math.min(#pool, Config.RuneSlots(data)) do
+		table.insert(data.Equipped, pool[i])
+	end
+end
+
+local function cleanEquipped(data: Config.Data)
+	local slots = Config.RuneSlots(data)
+	local kept = {}
+	local used: { [string]: number } = {}
+	for _, key in data.Equipped do
+		used[key] = (used[key] or 0) + 1
+		if #kept < slots and used[key] <= (data.Runes[key] or 0) then
+			table.insert(kept, key)
+		end
+	end
+	data.Equipped = kept
+end
+
+local function rollOne(data: Config.Data): string
+	local weights, total = Config.RarityWeights(data)
+	local roll = math.random() * total
+	local tier = 1
+	for i in Config.Rarities do
+		roll -= weights[i]
+		if roll <= 0 then
+			tier = i
+			break
+		end
+	end
+	local rt = Config.RuneTypes[math.random(1, #Config.RuneTypes)]
+	return Config.RuneKey(rt.Id, tier)
+end
+
+---------------------------------------------------------------------
+-- Actions du joueur
 ---------------------------------------------------------------------
 local Actions = {}
+
+function Actions.Ready(player: Player, s: Session)
+	return true
+end
 
 function Actions.BuyUpgrade(player: Player, s: Session, id: any, mode: any)
 	local u = Config.UpgradeById[id]
@@ -697,7 +1093,7 @@ function Actions.Prestige(player: Player, s: Session)
 	if data.Coins < cost then
 		return false, "Il te faut " .. Config.Format(cost) .. " pièces"
 	end
-	local tickets = Config.PrestigeTickets(data.Prestige)
+	local tickets = Config.PrestigeTickets(data.Prestige) + Config.Talent(data, "TicketHunter")
 	data.Prestige += 1
 	data.Tickets += tickets
 	data.Coins = 0
@@ -721,43 +1117,101 @@ function Actions.BuyTalent(player: Player, s: Session, id: any)
 		return false, "Niveau maximum"
 	end
 	if t.Requires and (data.Talents[t.Requires] or 0) < 1 then
-		return false, "Débloque d'abord " .. Config.TalentById[t.Requires].Name
+		return false, "Débloque d'abord : " .. Config.TalentById[t.Requires].Name
 	end
-	if data.Tickets < t.Cost then
-		return false, "Pas assez de tickets"
+	local cost = Config.TalentCost(t, lvl)
+	if data.Tickets < cost then
+		return false, "Il te faut " .. cost .. " tickets"
 	end
-	data.Tickets -= t.Cost
+	data.Tickets -= cost
 	data.Talents[id] = lvl + 1
+	addStat(s, "TalentsBought", 1)
 	return true
 end
 
-function Actions.RollRune(player: Player, s: Session)
+function Actions.RollRune(player: Player, s: Session, amount: any)
 	local data = s.Data
-	local cost = Config.RuneRollCost(data.Prestige)
+	local n = if amount == 5 then 5 else 1
+	local cost = Config.RuneRollCost(data.Prestige) * n
 	if data.Coins < cost then
 		return false, "Il te faut " .. Config.Format(cost) .. " pièces"
 	end
 	data.Coins -= cost
-	local luck = Config.RuneLuck(data)
-	local total = 0
-	local weights = {}
-	for i, r in Config.Rarities do
-		local w = if i == 1 then r.Weight else r.Weight * luck
-		weights[i] = w
-		total += w
+	local results = {}
+	local hadAny = next(data.Runes) ~= nil
+	for _ = 1, n do
+		local key = rollOne(data)
+		data.Runes[key] = (data.Runes[key] or 0) + 1
+		table.insert(results, key)
 	end
-	local roll = math.random() * total
-	local picked = Config.Rarities[1]
-	for i, r in Config.Rarities do
-		roll -= weights[i]
-		if roll <= 0 then
-			picked = r
-			break
+	addStat(s, "RunesRolled", n)
+	-- on équipe automatiquement si des emplacements sont libres
+	if not hadAny or #data.Equipped < Config.RuneSlots(data) then
+		for _, key in results do
+			if #data.Equipped < Config.RuneSlots(data) then
+				table.insert(data.Equipped, key)
+			end
 		end
 	end
-	data.Runes[picked.Id] = (data.Runes[picked.Id] or 0) + 1
-	addStat(s, "RunesRolled", 1)
-	return true, picked.Id
+	return true, results
+end
+
+function Actions.EquipRune(player: Player, s: Session, key: any)
+	local data = s.Data
+	if type(key) ~= "string" or not data.Runes[key] then
+		return false
+	end
+	local eq = countEquipped(data, key)
+	if eq < data.Runes[key] and #data.Equipped < Config.RuneSlots(data) then
+		table.insert(data.Equipped, key)
+		return true
+	end
+	if eq > 0 then
+		local i = table.find(data.Equipped, key)
+		if i then
+			table.remove(data.Equipped, i)
+		end
+		return true
+	end
+	return false, "Plus d'emplacement libre"
+end
+
+function Actions.UnequipSlot(player: Player, s: Session, index: any)
+	local data = s.Data
+	if type(index) == "number" and data.Equipped[index] then
+		table.remove(data.Equipped, index)
+		return true
+	end
+	return false
+end
+
+function Actions.EquipBest(player: Player, s: Session)
+	equipBest(s.Data)
+	return true
+end
+
+function Actions.FuseRune(player: Player, s: Session, key: any)
+	local data = s.Data
+	if type(key) ~= "string" then
+		return false
+	end
+	local rt, tier = Config.ParseRune(key)
+	if not rt or tier >= #Config.Rarities then
+		return false, "Impossible de fusionner"
+	end
+	if (data.Runes[key] or 0) < Config.RuneFuseAmount then
+		return false, "Il te faut " .. Config.RuneFuseAmount .. " runes identiques"
+	end
+	data.Runes[key] -= Config.RuneFuseAmount
+	if data.Runes[key] <= 0 then
+		data.Runes[key] = nil
+	end
+	local newKey = Config.RuneKey(rt.Id, tier + 1)
+	data.Runes[newKey] = (data.Runes[newKey] or 0) + 1
+	cleanEquipped(data)
+	addStat(s, "RunesFused", 1)
+	notify(player, "✨ Fusion réussie : " .. rt.Name .. " " .. Config.Rarities[tier + 1].Name .. " !", "reward")
+	return true, newKey
 end
 
 function Actions.ClaimQuest(player: Player, s: Session)
@@ -795,6 +1249,83 @@ function Actions.BuyProduct(player: Player, s: Session, key: any)
 	return false
 end
 
+-- Panneau admin
+function Actions.Admin(player: Player, s: Session, cmd: any, targetName: any, value: any)
+	if not isAdmin(player) then
+		return false, "Tu n'es pas admin"
+	end
+	local target = player
+	if type(targetName) == "string" and targetName ~= "" then
+		target = nil :: any
+		for _, p in Players:GetPlayers() do
+			if string.lower(p.Name):sub(1, #targetName) == string.lower(targetName) or string.lower(p.DisplayName):sub(1, #targetName) == string.lower(targetName) then
+				target = p
+				break
+			end
+		end
+		if not target then
+			return false, "Joueur introuvable"
+		end
+	end
+	local ts = sessions[target]
+	if not ts then
+		return false, "Données pas chargées"
+	end
+	local data = ts.Data
+	local v = tonumber(value) or 0
+	if cmd == "Coins" then
+		addCoins(ts, v)
+	elseif cmd == "Tickets" then
+		data.Tickets += math.floor(v)
+	elseif cmd == "Prestige" then
+		data.Prestige = math.max(0, math.floor(v))
+		data.Stats.Prestige = data.Prestige
+		ts.HP = Config.ChestMaxHP(data)
+	elseif cmd == "MaxUpgrades" then
+		for _, u in Config.Upgrades do
+			data.Upgrades[u.Id] = u.Max
+		end
+	elseif cmd == "MaxTalents" then
+		for _, t in Config.Talents do
+			data.Talents[t.Id] = t.Max
+		end
+	elseif cmd == "Mythic" then
+		for _, rt in Config.RuneTypes do
+			local k = Config.RuneKey(rt.Id, #Config.Rarities)
+			data.Runes[k] = (data.Runes[k] or 0) + 1
+		end
+		equipBest(data)
+	elseif cmd == "Potion" then
+		data.PotionUntil = math.max(data.PotionUntil, os.time()) + Config.Shop.PotionDuration
+	elseif cmd == "Reset" then
+		ts.Data = defaultData()
+		ts.Pending = {}
+		ts.PendingCount = 0
+		ts.HP = Config.ChestMaxHP(ts.Data)
+	elseif cmd == "Event" then
+		if type(value) == "string" and Config.EventById[value] then
+			setEvent(value)
+		else
+			return false, "Événement inconnu"
+		end
+	elseif cmd == "StopEvent" then
+		setEvent(nil)
+	elseif cmd == "Meteor" then
+		spawnMeteor(target)
+	elseif cmd == "Announce" then
+		for _, p in Players:GetPlayers() do
+			notify(p, "📢 " .. tostring(value):sub(1, 120), "event")
+		end
+	else
+		return false, "Commande inconnue"
+	end
+	sync(target)
+	if target ~= player then
+		notify(target, "Un admin a modifié tes données (" .. tostring(cmd) .. ")", "info")
+	end
+	return true
+end
+
 Action.OnServerInvoke = function(player: Player, name: any, ...: any)
 	local s = sessions[player]
 	if not s or not s.Loaded or type(name) ~= "string" then
@@ -829,7 +1360,6 @@ local function grantProduct(player: Player, key: string)
 		data.PotionUntil = math.max(data.PotionUntil, now) + Config.Shop.PotionDuration
 		notify(player, "🧪 Potion x2 activée !", "reward")
 	elseif key == "CoinPack" then
-		-- environ 10 minutes de gains : 1 pièce / seconde * 600
 		local amount = Config.CoinValue(data, now) * 600
 		addCoins(s, amount)
 		notify(player, "💰 +" .. Config.Format(amount) .. " pièces !", "reward")
@@ -871,6 +1401,57 @@ MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player, passI
 end)
 
 ---------------------------------------------------------------------
+-- Parcelles
+---------------------------------------------------------------------
+local function setPlotSign(plot: Model, text: string)
+	local sign = plot:FindFirstChild("Enseigne")
+	local bb = sign and sign:FindFirstChild("Nom")
+	local lbl = bb and bb:FindFirstChild("Texte") :: TextLabel?
+	if lbl then
+		lbl.Text = text
+	end
+end
+
+local function assignPlot(player: Player): Model?
+	for _, plot in plotList do
+		if not plotOwner[plot] then
+			plotOwner[plot] = player
+			plot:SetAttribute("Owner", player.UserId)
+			setPlotSign(plot, "Coffre de " .. player.DisplayName)
+			player:SetAttribute("Plot", plot.Name)
+			return plot
+		end
+	end
+	return nil
+end
+
+local function releasePlot(player: Player)
+	for plot, owner in plotOwner do
+		if owner == player then
+			plotOwner[plot] = nil
+			plot:SetAttribute("Owner", 0)
+			setPlotSign(plot, "Parcelle libre")
+		end
+	end
+end
+
+local function placeCharacter(player: Player)
+	local s = sessions[player]
+	local char = player.Character
+	if not s or not s.Plot or not char then
+		return
+	end
+	local sp = (s.Plot :: Model):FindFirstChild("SpawnPoint") :: BasePart?
+	if sp then
+		-- regarde vers le coffre
+		local chest = (s.Plot :: Model):FindFirstChild("Coffre") :: Model
+		local pos = sp.Position + Vector3.new(0, 4, 0)
+		local look = chest:GetPivot().Position
+		char:PivotTo(CFrame.lookAt(pos, Vector3.new(look.X, pos.Y, look.Z)))
+	end
+end
+
+---------------------------------------------------------------------
 -- Connexion / déconnexion
 ---------------------------------------------------------------------
 local function onPlayerAdded(player: Player)
@@ -884,8 +1465,15 @@ local function onPlayerAdded(player: Player)
 	prest.Parent = ls
 	ls.Parent = player
 
+	player:SetAttribute("IsAdmin", isAdmin(player))
+	local plot = assignPlot(player)
+	if not plot then
+		notify(player, "Le serveur est plein, plus de parcelle libre :(", "info")
+	end
+
 	local data = loadData(player)
 	if not player.Parent then
+		releasePlot(player)
 		return
 	end
 	if Config.Shop.VipGamepassId ~= 0 then
@@ -897,21 +1485,34 @@ local function onPlayerAdded(player: Player)
 		end
 	end
 	data.Stats.Prestige = data.Prestige
+	if #data.Equipped == 0 and next(data.Runes) then
+		equipBest(data)
+	end
+	cleanEquipped(data)
 
 	sessions[player] = {
 		Data = data,
 		Loaded = true,
+		Plot = plot,
 		HP = Config.ChestMaxHP(data),
 		Pending = {},
 		PendingCount = 0,
 		DropTimer = 0,
 		AutoTimer = 0,
+		MeteorTimer = 0,
+		Meteors = {},
 		HitBucket = Config.Chest.MaxHitsPerSecond,
 		Dirty = true,
 		SyncAt = 0,
+		PlayStart = os.time(),
 		Leaderstat = coins,
 		PrestigeStat = prest,
 	}
+	player.CharacterAdded:Connect(function()
+		task.wait(0.1)
+		placeCharacter(player)
+	end)
+	placeCharacter(player)
 	sync(player)
 end
 
@@ -922,49 +1523,47 @@ end
 
 Players.PlayerRemoving:Connect(function(player)
 	saveData(player)
+	releasePlot(player)
 	sessions[player] = nil
 end)
 
 game:BindToClose(function()
-	if RunService:IsStudio() then
-		task.wait(1)
-	end
 	for _, p in Players:GetPlayers() do
 		task.spawn(saveData, p)
 	end
 	task.wait(3)
 end)
 
--- Le client demande une synchro complète quand il est prêt
-function Actions.Ready(player: Player, s: Session)
-	return true
-end
-
 ---------------------------------------------------------------------
--- Boucle de jeu : chutes automatiques, frappes auto, synchro
+-- Boucle de jeu
 ---------------------------------------------------------------------
 RunService.Heartbeat:Connect(function(dt)
 	local now = os.clock()
+	local meteorsOn = Config.CurrentEvent ~= nil and Config.EventById[Config.CurrentEvent].Meteors == true
 	for player, s in sessions do
-		if s.Loaded then
-			-- recharge du seau anti-triche
+		if s.Loaded and s.Plot then
 			s.HitBucket = math.min(Config.Chest.MaxHitsPerSecond, s.HitBucket + dt * Config.Chest.MaxHitsPerSecond)
 
-			-- chutes automatiques
 			s.DropTimer += dt
-			local interval = Config.UpgradeValue(s.Data, "Speed")
-			if s.DropTimer >= interval then
+			if s.DropTimer >= Config.DropInterval(s.Data) then
 				s.DropTimer = 0
 				dropCoins(player, 1)
 			end
 
-			-- main fantôme (talent)
 			local auto = Config.Talent(s.Data, "Auto")
 			if auto > 0 then
 				s.AutoTimer += dt
 				if s.AutoTimer >= 1 / auto then
 					s.AutoTimer = 0
 					hitChest(player, true)
+				end
+			end
+
+			if meteorsOn then
+				s.MeteorTimer += dt
+				if s.MeteorTimer >= 25 then
+					s.MeteorTimer = 0
+					spawnMeteor(player)
 				end
 			end
 
@@ -975,7 +1574,6 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 end)
 
--- Sauvegarde automatique toutes les 2 minutes
 task.spawn(function()
 	while true do
 		task.wait(120)
@@ -986,9 +1584,9 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------------
--- Classement mondial (panneau "Classement")
+-- Classement mondial (panneau du hub)
 ---------------------------------------------------------------------
-local boardPart = world:FindFirstChild("Panneaux"):FindFirstChild("Classement"):FindFirstChild("Ecran") :: BasePart
+local boardPart = world:FindFirstChild("Hub"):FindFirstChild("Classement"):FindFirstChild("Classement"):FindFirstChild("Ecran") :: BasePart
 
 local function buildLeaderboardGui()
 	local gui = Instance.new("SurfaceGui")
@@ -1001,7 +1599,7 @@ local function buildLeaderboardGui()
 	gui.Parent = boardPart
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(1, 0, 0.13, 0)
+	title.Size = UDim2.new(1, 0, 0.12, 0)
 	title.Position = UDim2.new(0, 0, 0.02, 0)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.FredokaOne
@@ -1015,8 +1613,8 @@ local function buildLeaderboardGui()
 
 	local list = Instance.new("Frame")
 	list.Name = "Liste"
-	list.Size = UDim2.new(0.9, 0, 0.8, 0)
-	list.Position = UDim2.new(0.05, 0, 0.17, 0)
+	list.Size = UDim2.new(0.9, 0, 0.82, 0)
+	list.Position = UDim2.new(0.05, 0, 0.16, 0)
 	list.BackgroundTransparency = 1
 	list.Parent = gui
 	local layout = Instance.new("UIListLayout")
@@ -1075,7 +1673,8 @@ local function refreshLeaderboard()
 	local ok = false
 	if topStore then
 		ok = pcall(function()
-			local pages = (topStore :: OrderedDataStore):GetSortedAsync(false, 10)
+			local ts = topStore :: OrderedDataStore
+			local pages = ts:GetSortedAsync(false, 10)
 			for _, item in pages:GetCurrentPage() do
 				local userId = tonumber(item.key) or 0
 				local name = nameCache[userId]
@@ -1091,7 +1690,6 @@ local function refreshLeaderboard()
 		end)
 	end
 	if not ok or #entries == 0 then
-		-- Hors ligne / Studio sans API : classement du serveur actuel
 		entries = {}
 		for p, s in sessions do
 			table.insert(entries, { name = p.DisplayName, value = s.Data.TotalCoins })
@@ -1112,30 +1710,35 @@ task.spawn(function()
 end)
 
 print("[CoffreInfini] Serveur prêt !")
-]]></ProtectedString><bool name="Disabled">false</bool></Properties><Item class="ModuleScript" referent="RBX4"><Properties><string name="Name">MapBuilder</string><ProtectedString name="Source"><![CDATA[-- MapBuilder : construit toute la map (sol, murs en blocs, arbres, coffre, panneaux, éclairage)
--- Appelé une seule fois par le serveur au démarrage.
+]]></ProtectedString><bool name="Disabled">false</bool></Properties><Item class="ModuleScript" referent="RBX4"><Properties><string name="Name">MapBuilder</string><ProtectedString name="Source"><![CDATA[-- MapBuilder : construit la map : un hub central + une parcelle par joueur
+-- (chaque parcelle a son coffre, ses panneaux, son autel de runes et ses falaises).
 
 local Lighting = game:GetService("Lighting")
 
 local MapBuilder = {}
 
+MapBuilder.PlotCount = 6
+MapBuilder.PlotDistance = 215
+
 local C = {
-	Grass = Color3.fromRGB(70, 205, 75),
-	GrassDark = Color3.fromRGB(45, 170, 60),
-	Wall = Color3.fromRGB(120, 95, 225),
-	WallDark = Color3.fromRGB(95, 72, 200),
-	WallLight = Color3.fromRGB(145, 120, 240),
-	Tile1 = Color3.fromRGB(205, 195, 255),
-	Tile2 = Color3.fromRGB(185, 172, 248),
-	Path = Color3.fromRGB(220, 212, 255),
-	Wood = Color3.fromRGB(160, 72, 40),
-	WoodDark = Color3.fromRGB(120, 50, 28),
-	Metal = Color3.fromRGB(125, 105, 215),
-	MetalDark = Color3.fromRGB(85, 70, 170),
+	Grass = Color3.fromRGB(80, 210, 80),
+	GrassDark = Color3.fromRGB(50, 175, 65),
+	GrassLight = Color3.fromRGB(110, 225, 95),
+	Wall1 = Color3.fromRGB(125, 100, 235),
+	Wall2 = Color3.fromRGB(100, 78, 210),
+	Wall3 = Color3.fromRGB(82, 62, 185),
+	WallLight = Color3.fromRGB(150, 128, 245),
+	Tile1 = Color3.fromRGB(212, 203, 255),
+	Tile2 = Color3.fromRGB(190, 178, 250),
+	Wood = Color3.fromRGB(175, 60, 45),
+	WoodDark = Color3.fromRGB(130, 42, 32),
+	Metal = Color3.fromRGB(125, 105, 220),
+	MetalDark = Color3.fromRGB(85, 70, 175),
 	Gold = Color3.fromRGB(255, 205, 40),
 	Trunk = Color3.fromRGB(150, 95, 55),
-	Leaves = Color3.fromRGB(40, 175, 75),
+	Leaves = Color3.fromRGB(45, 185, 80),
 	Board = Color3.fromRGB(26, 28, 66),
+	Neon = Color3.fromRGB(150, 120, 255),
 }
 
 local rng = Random.new(1234)
@@ -1147,64 +1750,86 @@ local function part(parent: Instance, props: { [string]: any }): Part
 	p.BottomSurface = Enum.SurfaceType.Smooth
 	p.Material = Enum.Material.SmoothPlastic
 	for k, v in props do
-		(p :: any)[k] = v
+		if k ~= "Parent" then
+			(p :: any)[k] = v
+		end
 	end
 	p.Parent = parent
 	return p
 end
 
+local function folder(parent: Instance, name: string): Folder
+	local f = Instance.new("Folder")
+	f.Name = name
+	f.Parent = parent
+	return f
+end
+
 ---------------------------------------------------------------------
--- Éclairage stylé (lumineux, saturé, légère brume violette)
+-- Éclairage + ciel + nuages
 ---------------------------------------------------------------------
 local function buildLighting()
 	Lighting.ClockTime = 14.5
 	Lighting.Brightness = 3
 	Lighting.Ambient = Color3.fromRGB(110, 100, 150)
-	Lighting.OutdoorAmbient = Color3.fromRGB(170, 160, 220)
+	Lighting.OutdoorAmbient = Color3.fromRGB(175, 165, 225)
 	Lighting.EnvironmentDiffuseScale = 0.6
-	Lighting.EnvironmentSpecularScale = 0.4
+	Lighting.EnvironmentSpecularScale = 0.5
 	Lighting.GlobalShadows = true
-	Lighting.ShadowSoftness = 0.25
+	Lighting.ShadowSoftness = 0.3
 	pcall(function()
 		Lighting.Technology = Enum.Technology.Future
 	end)
-
 	for _, c in Lighting:GetChildren() do
 		if c:IsA("PostEffect") or c:IsA("Atmosphere") or c:IsA("Sky") then
 			c:Destroy()
 		end
 	end
-
 	local atm = Instance.new("Atmosphere")
-	atm.Density = 0.28
-	atm.Offset = 0.1
-	atm.Color = Color3.fromRGB(200, 185, 255)
-	atm.Decay = Color3.fromRGB(120, 95, 220)
-	atm.Glare = 0.2
-	atm.Haze = 1.2
+	atm.Density = 0.3
+	atm.Offset = 0.15
+	atm.Color = Color3.fromRGB(205, 190, 255)
+	atm.Decay = Color3.fromRGB(130, 100, 225)
+	atm.Glare = 0.3
+	atm.Haze = 1.4
 	atm.Parent = Lighting
 
 	local sky = Instance.new("Sky")
-	sky.SunAngularSize = 14
+	sky.SunAngularSize = 16
+	sky.MoonAngularSize = 9
 	sky.Parent = Lighting
 
 	local bloom = Instance.new("BloomEffect")
-	bloom.Intensity = 0.7
-	bloom.Size = 28
-	bloom.Threshold = 0.92
+	bloom.Intensity = 0.8
+	bloom.Size = 30
+	bloom.Threshold = 0.9
 	bloom.Parent = Lighting
 
 	local cc = Instance.new("ColorCorrectionEffect")
-	cc.Saturation = 0.28
-	cc.Contrast = 0.08
-	cc.Brightness = 0.02
-	cc.TintColor = Color3.fromRGB(255, 250, 255)
+	cc.Saturation = 0.3
+	cc.Contrast = 0.1
+	cc.Brightness = 0.03
 	cc.Parent = Lighting
 
 	local rays = Instance.new("SunRaysEffect")
-	rays.Intensity = 0.06
-	rays.Spread = 0.6
+	rays.Intensity = 0.07
+	rays.Spread = 0.7
 	rays.Parent = Lighting
+
+	local dof = Instance.new("DepthOfFieldEffect")
+	dof.FarIntensity = 0.12
+	dof.FocusDistance = 120
+	dof.InFocusRadius = 120
+	dof.NearIntensity = 0
+	dof.Parent = Lighting
+
+	pcall(function()
+		local clouds = Instance.new("Clouds")
+		clouds.Cover = 0.55
+		clouds.Density = 0.6
+		clouds.Color = Color3.fromRGB(255, 245, 255)
+		clouds.Parent = workspace.Terrain
+	end)
 end
 
 ---------------------------------------------------------------------
@@ -1216,166 +1841,138 @@ local function buildTree(parent: Instance, pos: Vector3, scale: number)
 	m.Parent = parent
 	part(m, { Size = Vector3.new(2, 8, 2) * scale, CFrame = CFrame.new(pos + Vector3.new(0, 4 * scale, 0)), Color = C.Trunk })
 	local leafCubes = {
-		{ Vector3.new(0, 9, 0), Vector3.new(8, 5, 8) },
-		{ Vector3.new(0, 12, 0), Vector3.new(5, 3, 5) },
-		{ Vector3.new(2.5, 8, 1), Vector3.new(4, 4, 4) },
-		{ Vector3.new(-2, 8.5, -1.5), Vector3.new(4, 3, 4) },
+		{ Vector3.new(0, 9, 0), Vector3.new(8, 5, 8), C.Leaves },
+		{ Vector3.new(0, 12, 0), Vector3.new(5, 3, 5), C.GrassLight },
+		{ Vector3.new(2.5, 8, 1), Vector3.new(4, 4, 4), C.GrassDark },
+		{ Vector3.new(-2, 8.5, -1.5), Vector3.new(4, 3, 4), C.GrassDark },
 	}
-	for i, l in leafCubes do
+	for _, l in leafCubes do
 		part(m, {
 			Size = l[2] * scale,
 			CFrame = CFrame.new(pos + l[1] * scale) * CFrame.Angles(0, math.rad(rng:NextNumber(-12, 12)), 0),
-			Color = if i % 2 == 0 then C.Leaves else C.GrassDark,
+			Color = l[3],
 		})
 	end
 end
 
 local function buildFlower(parent: Instance, pos: Vector3)
 	local colors = { Color3.fromRGB(255, 70, 70), Color3.fromRGB(80, 190, 255), Color3.fromRGB(255, 220, 60), Color3.fromRGB(255, 120, 220) }
-	part(parent, { Size = Vector3.new(0.4, 1.4, 0.4), CFrame = CFrame.new(pos + Vector3.new(0, 0.7, 0)), Color = C.GrassDark, CanCollide = false })
+	part(parent, { Size = Vector3.new(0.4, 1.4, 0.4), CFrame = CFrame.new(pos + Vector3.new(0, 0.7, 0)), Color = C.GrassDark, CanCollide = false, CastShadow = false })
 	local col = colors[rng:NextInteger(1, #colors)]
-	part(parent, { Size = Vector3.new(1.4, 0.5, 0.5), CFrame = CFrame.new(pos + Vector3.new(0, 1.5, 0)), Color = col, CanCollide = false })
-	part(parent, { Size = Vector3.new(0.5, 0.5, 1.4), CFrame = CFrame.new(pos + Vector3.new(0, 1.5, 0)), Color = col, CanCollide = false })
+	part(parent, { Size = Vector3.new(1.4, 0.5, 0.5), CFrame = CFrame.new(pos + Vector3.new(0, 1.5, 0)), Color = col, CanCollide = false, CastShadow = false })
+	part(parent, { Size = Vector3.new(0.5, 0.5, 1.4), CFrame = CFrame.new(pos + Vector3.new(0, 1.5, 0)), Color = col, CanCollide = false, CastShadow = false })
 end
 
-local function buildGround(world: Instance)
-	-- Grand sol d'herbe
-	part(world, { Name = "Herbe", Size = Vector3.new(400, 4, 400), CFrame = CFrame.new(0, -2, 0), Color = C.Grass, Material = Enum.Material.SmoothPlastic })
-
-	-- Place centrale en damier lavande
-	local tiles = Instance.new("Folder")
-	tiles.Name = "Damier"
-	tiles.Parent = world
-	local tile = 8
-	for x = -5, 5 do
-		for z = -5, 5 do
-			local dist = math.sqrt(x * x + z * z)
-			if dist <= 5.4 then
-				part(tiles, {
-					Size = Vector3.new(tile, 0.4, tile),
-					CFrame = CFrame.new(x * tile, 0.2, z * tile),
-					Color = if (x + z) % 2 == 0 then C.Tile1 else C.Tile2,
-				})
-			end
-		end
-	end
-	-- Chemin vers le spawn
-	for i = 6, 12 do
-		for x = -1, 1 do
-			part(tiles, {
-				Size = Vector3.new(tile, 0.4, tile),
-				CFrame = CFrame.new(x * tile, 0.2, i * tile),
-				Color = if (x + i) % 2 == 0 then C.Tile1 else C.Tile2,
-			})
-		end
-	end
+local function buildLamp(parent: Instance, pos: Vector3, color: Color3)
+	part(parent, { Size = Vector3.new(1, 9, 1), CFrame = CFrame.new(pos + Vector3.new(0, 4.5, 0)), Color = C.MetalDark })
+	local bulb = part(parent, { Size = Vector3.new(2.2, 2.2, 2.2), CFrame = CFrame.new(pos + Vector3.new(0, 10, 0)), Color = color, Material = Enum.Material.Neon, CanCollide = false })
+	local l = Instance.new("PointLight")
+	l.Color = color
+	l.Range = 16
+	l.Brightness = 1.2
+	l.Parent = bulb
 end
 
-local function buildWalls(world: Instance)
-	local walls = Instance.new("Folder")
-	walls.Name = "Falaises"
-	walls.Parent = world
-	-- Anneau de colonnes violettes en escalier, chapeautées d'herbe (style voxel)
-	local block = 10
-	for a = 0, 359, 7 do
-		local ang = math.rad(a)
-		for ring = 0, 2 do
-			local radius = 92 + ring * block
-			local h = 6 + ring * 9 + rng:NextInteger(0, 6)
-			-- laisse une ouverture derrière le spawn
-			local isGap = ring == 0 and math.abs(a - 90) < 10
-			if not isGap then
-				local pos = Vector3.new(math.cos(ang) * radius, h / 2, math.sin(ang) * radius)
-				local cf = CFrame.lookAt(pos, Vector3.new(0, h / 2, 0))
-				part(walls, { Size = Vector3.new(block + 2, h, block), CFrame = cf, Color = if (a // 7) % 2 == 0 then C.Wall else C.WallDark })
-				part(walls, { Size = Vector3.new(block + 2.2, 1.6, block + 0.2), CFrame = cf + Vector3.new(0, h / 2 + 0.8, 0), Color = C.Grass })
+-- Anneau de falaises CONTINU (les blocs se chevauchent, pas de trous)
+-- gapAngle : angle (radians, repère local) où laisser une ouverture ; gapWidth : demi-largeur
+local function buildCliffRing(parent: Instance, origin: CFrame, radius: number, gapAngle: number?, gapWidth: number?)
+	local stepDeg = 5
+	local thick = 12
+	local rings = {
+		{ r = radius, h = 9, color = C.Wall1 },
+		{ r = radius + thick, h = 18, color = C.Wall2 },
+		{ r = radius + thick * 2, h = 28, color = C.Wall3 },
+	}
+	local seed = rng:NextNumber(0, 100)
+	for ri, ring in rings do
+		local outer = ring.r + thick / 2
+		local width = 2 * outer * math.tan(math.rad(stepDeg) / 2) + 0.6
+		for a = 0, 359, stepDeg do
+			local ang = math.rad(a)
+			local skip = false
+			if gapAngle then
+				local diff = math.abs(math.atan2(math.sin(ang - gapAngle), math.cos(ang - gapAngle)))
+				skip = diff < (gapWidth or 0.3)
+			end
+			if not skip then
+				-- hauteur douce (vagues) pour un relief naturel mais sans trous
+				local h = ring.h + math.floor(math.sin(ang * 3 + seed + ri) * 2.5 + math.sin(ang * 7 + seed) * 1.5 + 0.5) * 1
+				local localPos = Vector3.new(math.cos(ang) * ring.r, h / 2, math.sin(ang) * ring.r)
+				local world = origin * CFrame.new(localPos)
+				local cf = CFrame.lookAt(world.Position, (origin * CFrame.new(0, h / 2, 0)).Position)
+				local shade = ring.color:Lerp(C.WallLight, (math.sin(ang * 5 + seed) + 1) * 0.06)
+				part(parent, { Size = Vector3.new(width, h, thick), CFrame = cf, Color = shade })
+				part(parent, { Size = Vector3.new(width + 0.05, 1.6, thick + 0.4), CFrame = cf + Vector3.new(0, h / 2 + 0.8, 0), Color = if ri % 2 == 0 then C.GrassDark else C.Grass })
 			end
 		end
-	end
-	-- Petits blocs décoratifs dispersés
-	for _ = 1, 26 do
-		local ang = rng:NextNumber(0, math.pi * 2)
-		local r = rng:NextNumber(55, 85)
-		local s = rng:NextNumber(4, 9)
-		local pos = Vector3.new(math.cos(ang) * r, s / 2, math.sin(ang) * r)
-		part(walls, { Size = Vector3.new(s * 1.6, s, s), CFrame = CFrame.new(pos) * CFrame.Angles(0, ang, 0), Color = C.WallLight })
-		part(walls, { Size = Vector3.new(s * 1.6 + 0.2, 0.8, s + 0.2), CFrame = CFrame.new(pos + Vector3.new(0, s / 2 + 0.4, 0)) * CFrame.Angles(0, ang, 0), Color = C.Grass })
-	end
-	-- Arbres et fleurs
-	for _ = 1, 14 do
-		local ang = rng:NextNumber(0, math.pi * 2)
-		local r = rng:NextNumber(58, 86)
-		buildTree(world, Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r), rng:NextNumber(0.9, 1.4))
-	end
-	local flowers = Instance.new("Folder")
-	flowers.Name = "Fleurs"
-	flowers.Parent = world
-	for _ = 1, 60 do
-		local ang = rng:NextNumber(0, math.pi * 2)
-		local r = rng:NextNumber(46, 88)
-		buildFlower(flowers, Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r))
 	end
 end
 
 ---------------------------------------------------------------------
--- Le coffre (modèle en blocs : bois rouge + armatures violettes + or)
+-- Coffre
 ---------------------------------------------------------------------
-local function buildChest(world: Instance): Model
+local function buildChest(parent: Instance, base: CFrame): Model
 	local pedestal = Instance.new("Model")
 	pedestal.Name = "Socle"
-	pedestal.Parent = world
-	part(pedestal, { Size = Vector3.new(22, 1.2, 22), CFrame = CFrame.new(0, 0.6, 0), Color = C.Metal })
-	part(pedestal, { Size = Vector3.new(17, 1.2, 17), CFrame = CFrame.new(0, 1.8, 0), Color = C.Tile1 })
-	part(pedestal, { Size = Vector3.new(14.5, 0.3, 14.5), CFrame = CFrame.new(0, 2.5, 0), Color = Color3.fromRGB(170, 140, 255), Material = Enum.Material.Neon, Transparency = 0.35, CanCollide = false })
+	pedestal.Parent = parent
+	part(pedestal, { Size = Vector3.new(22, 1.2, 22), CFrame = base * CFrame.new(0, 0.6, 0), Color = C.Metal })
+	part(pedestal, { Size = Vector3.new(17, 1.2, 17), CFrame = base * CFrame.new(0, 1.8, 0), Color = C.Tile1 })
+	local ring = part(pedestal, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.3, 26, 26),
+		CFrame = base * CFrame.new(0, 0.45, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = C.Neon,
+		Material = Enum.Material.Neon,
+		Transparency = 0.25,
+		CanCollide = false,
+	})
+	ring.Name = "Halo"
 
 	local chest = Instance.new("Model")
 	chest.Name = "Coffre"
-	chest.Parent = world
+	chest.Parent = parent
 	local y0 = 2.4
-	local root = part(chest, { Name = "Root", Size = Vector3.new(12, 6, 8), CFrame = CFrame.new(0, y0 + 3, 0), Color = C.Wood })
-	chest.PrimaryPart = root
-	-- Planches
-	for i = -1, 1 do
-		part(chest, { Size = Vector3.new(12.1, 0.25, 8.1), CFrame = CFrame.new(0, y0 + 3 + i * 1.8, 0), Color = C.WoodDark })
+	local function at(x: number, y: number, z: number): CFrame
+		return base * CFrame.new(x, y, z)
 	end
-	-- Coins métalliques
+	local root = part(chest, { Name = "Root", Size = Vector3.new(12, 6, 8), CFrame = at(0, y0 + 3, 0), Color = C.Wood })
+	chest.PrimaryPart = root
+	for i = -1, 1 do
+		part(chest, { Size = Vector3.new(12.1, 0.25, 8.1), CFrame = at(0, y0 + 3 + i * 1.8, 0), Color = C.WoodDark })
+	end
 	for _, sx in { -1, 1 } do
 		for _, sz in { -1, 1 } do
-			part(chest, { Size = Vector3.new(1.2, 6.2, 1.2), CFrame = CFrame.new(sx * 5.6, y0 + 3, sz * 3.6), Color = C.Metal })
+			part(chest, { Size = Vector3.new(1.2, 6.2, 1.2), CFrame = at(sx * 5.6, y0 + 3, sz * 3.6), Color = C.Metal })
 		end
 	end
-	part(chest, { Size = Vector3.new(12.4, 0.9, 8.4), CFrame = CFrame.new(0, y0 + 0.45, 0), Color = C.MetalDark })
+	part(chest, { Size = Vector3.new(12.4, 0.9, 8.4), CFrame = at(0, y0 + 0.45, 0), Color = C.MetalDark })
 
-	-- Couvercle bombé
 	local lid = Instance.new("Model")
 	lid.Name = "Couvercle"
 	lid.Parent = chest
-	local lidBase = part(lid, { Name = "LidRoot", Size = Vector3.new(12.2, 2.2, 8.2), CFrame = CFrame.new(0, y0 + 7.1, 0), Color = C.Wood })
+	local lidBase = part(lid, { Name = "LidRoot", Size = Vector3.new(12.2, 2.2, 8.2), CFrame = at(0, y0 + 7.1, 0), Color = C.Wood })
 	lid.PrimaryPart = lidBase
-	part(lid, { Size = Vector3.new(12.2, 1.4, 6), CFrame = CFrame.new(0, y0 + 8.8, 0), Color = C.Wood })
-	part(lid, { Size = Vector3.new(12.2, 0.9, 3.4), CFrame = CFrame.new(0, y0 + 9.9, 0), Color = C.Wood })
+	part(lid, { Size = Vector3.new(12.2, 1.4, 6), CFrame = at(0, y0 + 8.8, 0), Color = C.Wood })
+	part(lid, { Size = Vector3.new(12.2, 0.9, 3.4), CFrame = at(0, y0 + 9.9, 0), Color = C.Wood })
 	for _, sx in { -1, 1 } do
-		part(lid, { Size = Vector3.new(1.3, 2.4, 8.5), CFrame = CFrame.new(sx * 5.6, y0 + 7.1, 0), Color = C.Metal })
-		part(lid, { Size = Vector3.new(1.3, 1.6, 6.3), CFrame = CFrame.new(sx * 5.6, y0 + 8.8, 0), Color = C.Metal })
-		part(lid, { Size = Vector3.new(1.3, 1.1, 3.7), CFrame = CFrame.new(sx * 5.6, y0 + 9.9, 0), Color = C.Metal })
+		part(lid, { Size = Vector3.new(1.3, 2.4, 8.5), CFrame = at(sx * 5.6, y0 + 7.1, 0), Color = C.Metal })
+		part(lid, { Size = Vector3.new(1.3, 1.6, 6.3), CFrame = at(sx * 5.6, y0 + 8.8, 0), Color = C.Metal })
+		part(lid, { Size = Vector3.new(1.3, 1.1, 3.7), CFrame = at(sx * 5.6, y0 + 9.9, 0), Color = C.Metal })
 	end
-	part(lid, { Size = Vector3.new(12.5, 0.5, 8.5), CFrame = CFrame.new(0, y0 + 6.1, 0), Color = C.MetalDark })
+	part(lid, { Size = Vector3.new(12.5, 0.5, 8.5), CFrame = at(0, y0 + 6.1, 0), Color = C.MetalDark })
+	-- serrure dorée côté +Z (vers l'entrée de la parcelle)
+	part(chest, { Name = "Serrure", Size = Vector3.new(2.2, 2.6, 0.6), CFrame = at(0, y0 + 5.8, 4.3), Color = C.Gold, Material = Enum.Material.Metal })
+	part(chest, { Size = Vector3.new(0.7, 1, 0.7), CFrame = at(0, y0 + 5.5, 4.55), Color = Color3.fromRGB(60, 40, 20) })
 
-	-- Serrure dorée (face au spawn, côté +Z)
-	part(chest, { Name = "Serrure", Size = Vector3.new(2.2, 2.6, 0.6), CFrame = CFrame.new(0, y0 + 5.8, 4.3), Color = C.Gold, Material = Enum.Material.Metal, Reflectance = 0.1 })
-	part(chest, { Size = Vector3.new(0.7, 1, 0.7), CFrame = CFrame.new(0, y0 + 5.5, 4.55), Color = Color3.fromRGB(60, 40, 20) })
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(255, 210, 90)
+	light.Range = 20
+	light.Brightness = 1.5
+	light.Parent = root
 
-	-- Lumière dorée sous le coffre
 	local att = Instance.new("Attachment")
 	att.Position = Vector3.new(0, 2, 0)
 	att.Parent = root
-	local light = Instance.new("PointLight")
-	light.Color = Color3.fromRGB(255, 210, 90)
-	light.Range = 18
-	light.Brightness = 1.4
-	light.Parent = root
-
-	-- Particules d'étincelles
 	local sparkle = Instance.new("ParticleEmitter")
 	sparkle.Name = "Etincelles"
 	sparkle.Texture = "rbxasset://textures/particles/sparkles_main.dds"
@@ -1388,7 +1985,6 @@ local function buildChest(world: Instance): Model
 	sparkle.LightEmission = 1
 	sparkle.Parent = att
 
-	-- Tous les morceaux du coffre sont cliquables
 	for _, d in chest:GetDescendants() do
 		if d:IsA("BasePart") then
 			d:SetAttribute("IsChest", true)
@@ -1398,67 +1994,59 @@ local function buildChest(world: Instance): Model
 end
 
 ---------------------------------------------------------------------
--- Panneaux (le client y attache des SurfaceGui interactifs)
+-- Panneau (le client y attache des SurfaceGui interactifs)
 ---------------------------------------------------------------------
-local function buildBoard(world: Instance, name: string, pos: Vector3, size: Vector2, lookAt: Vector3): Part
+local function buildBoard(parent: Instance, name: string, cf: CFrame, size: Vector2): Part
 	local model = Instance.new("Model")
 	model.Name = name
-	model.Parent = world
-	local cf = CFrame.lookAt(pos, Vector3.new(lookAt.X, pos.Y, lookAt.Z))
-	local board = part(model, {
-		Name = "Ecran",
-		Size = Vector3.new(size.X, size.Y, 0.8),
-		CFrame = cf,
-		Color = C.Board,
-		Material = Enum.Material.SmoothPlastic,
-	})
-	-- Cadre néon
-	local frame = part(model, {
+	model.Parent = parent
+	local board = part(model, { Name = "Ecran", Size = Vector3.new(size.X, size.Y, 0.8), CFrame = cf, Color = C.Board })
+	part(model, {
 		Size = Vector3.new(size.X + 1, size.Y + 1, 0.6),
 		CFrame = cf * CFrame.new(0, 0, 0.35),
-		Color = Color3.fromRGB(110, 90, 230),
+		Color = C.Neon,
 		Material = Enum.Material.Neon,
 	})
-	frame.Transparency = 0.1
-	-- Pieds
 	for _, sx in { -1, 1 } do
-		local legX = sx * (size.X / 2 - 2)
-		local footPos = (cf * CFrame.new(legX, -size.Y / 2, 0.5)).Position
-		part(model, {
-			Size = Vector3.new(1.4, footPos.Y, 1.4),
-			CFrame = CFrame.new(footPos.X, footPos.Y / 2, footPos.Z),
-			Color = C.MetalDark,
-		})
+		local foot = (cf * CFrame.new(sx * (size.X / 2 - 2), -size.Y / 2, 0.6)).Position
+		local h = math.max(0.5, foot.Y) -- le sol est à y = 0
+		part(model, { Size = Vector3.new(1.4, h, 1.4), CFrame = CFrame.new(foot.X, h / 2, foot.Z), Color = C.MetalDark })
 	end
 	return board
 end
 
----------------------------------------------------------------------
--- Autel des runes (cristal flottant)
----------------------------------------------------------------------
-local function buildRuneAltar(world: Instance, pos: Vector3)
+local function buildRuneAltar(parent: Instance, base: CFrame)
 	local m = Instance.new("Model")
 	m.Name = "AutelRunes"
-	m.Parent = world
-	part(m, { Size = Vector3.new(10, 1.5, 10), CFrame = CFrame.new(pos + Vector3.new(0, 0.75, 0)), Color = C.Metal })
-	part(m, { Size = Vector3.new(7, 1.5, 7), CFrame = CFrame.new(pos + Vector3.new(0, 2.25, 0)), Color = C.Tile1 })
+	m.Parent = parent
+	part(m, { Size = Vector3.new(10, 1.5, 10), CFrame = base * CFrame.new(0, 0.75, 0), Color = C.Metal })
+	part(m, { Size = Vector3.new(7, 1.5, 7), CFrame = base * CFrame.new(0, 2.25, 0), Color = C.Tile1 })
+	for i = 0, 3 do
+		local a = i * math.pi / 2 + math.pi / 4
+		part(m, {
+			Size = Vector3.new(1.2, 5, 1.2),
+			CFrame = base * CFrame.new(math.cos(a) * 4.2, 5, math.sin(a) * 4.2),
+			Color = Color3.fromRGB(90, 220, 255),
+			Material = Enum.Material.Neon,
+			CanCollide = false,
+		})
+	end
 	local crystal = part(m, {
 		Name = "Cristal",
 		Size = Vector3.new(3, 5, 3),
-		CFrame = CFrame.new(pos + Vector3.new(0, 7, 0)) * CFrame.Angles(0, math.rad(45), math.rad(15)),
+		CFrame = base * CFrame.new(0, 7, 0) * CFrame.Angles(0, math.rad(45), math.rad(15)),
 		Color = Color3.fromRGB(90, 220, 255),
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 	})
-	crystal:SetAttribute("Spin", true)
 	local light = Instance.new("PointLight")
 	light.Color = Color3.fromRGB(90, 220, 255)
-	light.Range = 16
+	light.Range = 18
 	light.Brightness = 2
 	light.Parent = crystal
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "OuvrirRunes"
-	prompt.ActionText = "Tirer une rune"
+	prompt.ActionText = "Runes"
 	prompt.ObjectText = "Autel des runes"
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.HoldDuration = 0
@@ -1466,6 +2054,193 @@ local function buildRuneAltar(world: Instance, pos: Vector3)
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = crystal
 	return m
+end
+
+---------------------------------------------------------------------
+-- Une parcelle (repère local : +Z = côté du hub / entrée)
+---------------------------------------------------------------------
+local function buildPlot(parent: Instance, index: number, origin: CFrame): Model
+	local plot = Instance.new("Model")
+	plot.Name = "Parcelle" .. index
+	plot.Parent = parent
+	plot:SetAttribute("Owner", 0)
+
+	-- sol en damier
+	local tiles = folder(plot, "Damier")
+	local tile = 10
+	for x = -5, 5 do
+		for z = -5, 5 do
+			if math.sqrt(x * x + z * z) <= 5.2 then
+				part(tiles, {
+					Size = Vector3.new(tile, 0.4, tile),
+					CFrame = origin * CFrame.new(x * tile, 0.2, z * tile),
+					Color = if (x + z) % 2 == 0 then C.Tile1 else C.Tile2,
+					CastShadow = false,
+				})
+			end
+		end
+	end
+	-- chemin vers le hub
+	for i = 6, 16 do
+		for x = -1, 1 do
+			part(tiles, {
+				Size = Vector3.new(tile, 0.4, tile),
+				CFrame = origin * CFrame.new(x * tile, 0.2, i * tile),
+				Color = if (x + i) % 2 == 0 then C.Tile1 else C.Tile2,
+				CastShadow = false,
+			})
+		end
+	end
+
+	buildCliffRing(folder(plot, "Falaises"), origin, 70, math.rad(90), math.rad(16))
+	buildChest(plot, origin)
+
+	local boards = folder(plot, "Panneaux")
+	local function boardCF(x: number, y: number, z: number): CFrame
+		local pos = (origin * CFrame.new(x, y, z)).Position
+		local look = (origin * CFrame.new(0, y, 6)).Position
+		return CFrame.lookAt(pos, look)
+	end
+	buildBoard(boards, "Coffre", boardCF(-21, 12, -30), Vector2.new(30, 15))
+	buildBoard(boards, "Joueur", boardCF(21, 12, -30), Vector2.new(30, 15))
+	buildBoard(boards, "Prestige", boardCF(-40, 10, 6), Vector2.new(18, 14))
+	buildRuneAltar(plot, origin * CFrame.new(40, 0, 8))
+
+	-- décor de la parcelle
+	local deco = folder(plot, "Deco")
+	for i = 1, 6 do
+		local a = math.rad(i * 60 + 30)
+		buildLamp(deco, (origin * CFrame.new(math.cos(a) * 52, 0, math.sin(a) * 52)).Position, if i % 2 == 0 then Color3.fromRGB(255, 200, 120) else Color3.fromRGB(150, 220, 255))
+	end
+	for _ = 1, 5 do
+		local a = rng:NextNumber(0, math.pi * 2)
+		local diff = math.abs(math.atan2(math.sin(a - math.pi / 2), math.cos(a - math.pi / 2)))
+		if diff > 0.5 then
+			buildTree(deco, (origin * CFrame.new(math.cos(a) * 60, 0, math.sin(a) * 60)).Position, rng:NextNumber(0.9, 1.3))
+		end
+	end
+	for _ = 1, 22 do
+		local a = rng:NextNumber(0, math.pi * 2)
+		local r = rng:NextNumber(54, 66)
+		buildFlower(deco, (origin * CFrame.new(math.cos(a) * r, 0, math.sin(a) * r)).Position)
+	end
+
+	-- point d'apparition du propriétaire
+	local spawnPart = part(plot, {
+		Name = "SpawnPoint",
+		Size = Vector3.new(8, 0.5, 8),
+		CFrame = origin * CFrame.new(0, 0.5, 34),
+		Color = C.Tile2,
+		Transparency = 1,
+		CanCollide = false,
+	})
+	spawnPart:SetAttribute("IsSpawn", true)
+
+	-- panneau "Parcelle de ..."
+	local signPart = part(plot, {
+		Name = "Enseigne",
+		Size = Vector3.new(1, 1, 1),
+		CFrame = origin * CFrame.new(0, 24, 0),
+		Transparency = 1,
+		CanCollide = false,
+	})
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "Nom"
+	bb.Size = UDim2.fromOffset(400, 60)
+	bb.MaxDistance = 250
+	bb.LightInfluence = 0
+	bb.Parent = signPart
+	local t = Instance.new("TextLabel")
+	t.Name = "Texte"
+	t.BackgroundTransparency = 1
+	t.Size = UDim2.fromScale(1, 1)
+	t.Font = Enum.Font.FredokaOne
+	t.TextScaled = true
+	t.TextColor3 = Color3.new(1, 1, 1)
+	t.Text = "Parcelle libre"
+	t.Parent = bb
+	local st = Instance.new("UIStroke")
+	st.Thickness = 3
+	st.Parent = t
+
+	plot.PrimaryPart = spawnPart
+	return plot
+end
+
+---------------------------------------------------------------------
+-- Hub central : classement, fontaine, chemins
+---------------------------------------------------------------------
+local function buildHub(parent: Instance)
+	local hub = folder(parent, "Hub")
+	local tile = 10
+	for x = -4, 4 do
+		for z = -4, 4 do
+			if math.sqrt(x * x + z * z) <= 4.3 then
+				part(hub, {
+					Size = Vector3.new(tile, 0.4, tile),
+					CFrame = CFrame.new(x * tile, 0.2, z * tile),
+					Color = if (x + z) % 2 == 0 then C.Tile1 else C.Tile2,
+					CastShadow = false,
+				})
+			end
+		end
+	end
+	-- fontaine
+	part(hub, { Shape = Enum.PartType.Cylinder, Size = Vector3.new(2, 22, 22), CFrame = CFrame.new(0, 1, 0) * CFrame.Angles(0, 0, math.rad(90)), Color = C.Metal })
+	part(hub, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(1, 19, 19),
+		CFrame = CFrame.new(0, 1.7, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(90, 200, 255),
+		Material = Enum.Material.Glass,
+		Transparency = 0.3,
+	})
+	part(hub, { Size = Vector3.new(3, 8, 3), CFrame = CFrame.new(0, 4, 0), Color = C.Tile1 })
+	local top = part(hub, {
+		Size = Vector3.new(5, 1.2, 5),
+		CFrame = CFrame.new(0, 8.4, 0),
+		Color = Color3.fromRGB(255, 210, 60),
+		Material = Enum.Material.Neon,
+	})
+	local water = Instance.new("ParticleEmitter")
+	water.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	water.Color = ColorSequence.new(Color3.fromRGB(150, 220, 255))
+	water.Size = NumberSequence.new(0.6, 0)
+	water.Lifetime = NumberRange.new(1.2, 1.8)
+	water.Rate = 40
+	water.Speed = NumberRange.new(10, 14)
+	water.SpreadAngle = Vector2.new(25, 25)
+	water.Acceleration = Vector3.new(0, -20, 0)
+	water.EmissionDirection = Enum.NormalId.Top
+	water.LightEmission = 0.6
+	water.Parent = top
+
+	-- classement (face au sud)
+	local lb = folder(hub, "Classement")
+	buildBoard(lb, "Classement", CFrame.lookAt(Vector3.new(0, 11, -34), Vector3.new(0, 11, 0)), Vector2.new(22, 18))
+
+	local spawn = Instance.new("SpawnLocation")
+	spawn.Name = "SpawnHub"
+	spawn.Anchored = true
+	spawn.Size = Vector3.new(10, 0.6, 10)
+	spawn.CFrame = CFrame.new(0, 0.5, 26)
+	spawn.Color = C.Tile2
+	spawn.Material = Enum.Material.SmoothPlastic
+	spawn.Duration = 0
+	spawn.Neutral = true
+	spawn.Transparency = 1
+	spawn.CanCollide = false
+	spawn.Parent = hub
+	local d = spawn:FindFirstChildOfClass("Decal")
+	if d then
+		d:Destroy()
+	end
+
+	for i = 1, 8 do
+		local a = math.rad(i * 45 + 22.5)
+		buildLamp(hub, Vector3.new(math.cos(a) * 44, 0, math.sin(a) * 44), Color3.fromRGB(255, 210, 140))
+	end
+	return hub
 end
 
 ---------------------------------------------------------------------
@@ -1477,54 +2252,78 @@ function MapBuilder.Build()
 	local world = Instance.new("Folder")
 	world.Name = "Monde"
 	world.Parent = workspace
-
-	-- Supprime la Baseplate par défaut si elle existe
-	local bp = workspace:FindFirstChild("Baseplate")
-	if bp then
-		bp:Destroy()
-	end
 	for _, s in workspace:GetChildren() do
-		if s:IsA("SpawnLocation") then
+		if s:IsA("SpawnLocation") or s.Name == "Baseplate" then
 			s:Destroy()
 		end
 	end
 
 	buildLighting()
-	buildGround(world)
-	buildWalls(world)
-	local chest = buildChest(world)
 
-	local center = Vector3.new(0, 0, 0)
-	local boards = Instance.new("Folder")
-	boards.Name = "Panneaux"
-	boards.Parent = world
-	buildBoard(boards, "Coffre", Vector3.new(-22, 12, -26), Vector2.new(30, 15), center)
-	buildBoard(boards, "Joueur", Vector3.new(22, 12, -26), Vector2.new(30, 15), center)
-	buildBoard(boards, "Prestige", Vector3.new(-36, 10, 12), Vector2.new(18, 14), center)
-	buildBoard(boards, "Classement", Vector3.new(36, 10, 12), Vector2.new(18, 16), center)
-	buildRuneAltar(world, Vector3.new(0, 0, -44))
-
-	local spawn = Instance.new("SpawnLocation")
-	spawn.Name = "Spawn"
-	spawn.Anchored = true
-	spawn.Size = Vector3.new(10, 0.6, 10)
-	spawn.CFrame = CFrame.new(0, 0.5, 62)
-	spawn.Color = C.Tile2
-	spawn.Material = Enum.Material.SmoothPlastic
-	spawn.Transparency = 0
-	spawn.Duration = 0
-	spawn.Neutral = true
-	spawn.Parent = world
-	local decal = spawn:FindFirstChildOfClass("Decal")
-	if decal then
-		decal:Destroy()
+	-- grand sol d'herbe en grandes dalles (2 verts) pour donner du relief
+	local ground = folder(world, "Sol")
+	local size = 100
+	for x = -5, 5 do
+		for z = -5, 5 do
+			part(ground, {
+				Size = Vector3.new(size, 4, size),
+				CFrame = CFrame.new(x * size, -2, z * size),
+				Color = if (x + z) % 2 == 0 then C.Grass else C.Grass:Lerp(C.GrassDark, 0.25),
+				CastShadow = false,
+			})
+		end
 	end
 
-	return world, chest
+	buildHub(world)
+
+	local plots = folder(world, "Parcelles")
+	local list = {}
+	for i = 1, MapBuilder.PlotCount do
+		local a = (i - 1) / MapBuilder.PlotCount * math.pi * 2
+		local pos = Vector3.new(math.cos(a) * MapBuilder.PlotDistance, 0, math.sin(a) * MapBuilder.PlotDistance)
+		-- +Z local de la parcelle pointe vers le hub
+		local origin = CFrame.lookAt(pos, pos - (Vector3.zero - pos).Unit)
+		table.insert(list, buildPlot(plots, i, origin))
+	end
+
+	-- arbres et blocs entre les parcelles
+	local deco = folder(world, "DecoExterieure")
+	for i = 1, MapBuilder.PlotCount do
+		local a = (i - 0.5) / MapBuilder.PlotCount * math.pi * 2
+		for k = 1, 4 do
+			local r = 150 + k * 28 + rng:NextNumber(-8, 8)
+			local p = Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
+			if k % 2 == 0 then
+				buildTree(deco, p, rng:NextNumber(1.1, 1.6))
+			else
+				local s = rng:NextNumber(5, 9)
+				part(deco, { Size = Vector3.new(s * 1.5, s, s), CFrame = CFrame.new(p + Vector3.new(0, s / 2, 0)) * CFrame.Angles(0, a, 0), Color = C.WallLight })
+				part(deco, { Size = Vector3.new(s * 1.5 + 0.2, 0.8, s + 0.2), CFrame = CFrame.new(p + Vector3.new(0, s + 0.4, 0)) * CFrame.Angles(0, a, 0), Color = C.Grass })
+			end
+		end
+	end
+	-- nuages en blocs
+	for _ = 1, 18 do
+		local a = rng:NextNumber(0, math.pi * 2)
+		local r = rng:NextNumber(80, 420)
+		local p = Vector3.new(math.cos(a) * r, rng:NextNumber(110, 160), math.sin(a) * r)
+		for k = 1, 3 do
+			part(deco, {
+				Size = Vector3.new(rng:NextNumber(18, 34), rng:NextNumber(5, 9), rng:NextNumber(12, 22)),
+				CFrame = CFrame.new(p + Vector3.new(k * 9 - 18, rng:NextNumber(-2, 2), rng:NextNumber(-5, 5))),
+				Color = Color3.fromRGB(255, 255, 255),
+				Transparency = 0.1,
+				CanCollide = false,
+				CastShadow = false,
+			})
+		end
+	end
+
+	return world, list
 end
 
 return MapBuilder
-]]></ProtectedString></Properties></Item></Item></Item><Item class="StarterPlayer" referent="RBX9"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX8"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="LocalScript" referent="RBX7"><Properties><string name="Name">GameClient</string><ProtectedString name="Source"><![CDATA[-- GameClient : toute l'interface, les effets et les pièces visuelles côté joueur.
+]]></ProtectedString></Properties></Item></Item></Item><Item class="StarterPlayer" referent="RBX9"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX8"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="LocalScript" referent="RBX7"><Properties><string name="Name">GameClient</string><ProtectedString name="Source"><![CDATA[-- GameClient : interface, effets, musique, pièces visuelles, météores, panneau admin.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -1532,6 +2331,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local SoundService = game:GetService("SoundService")
+local ContentProvider = game:GetService("ContentProvider")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -1540,20 +2340,32 @@ local camera = workspace.CurrentCamera
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local HitChest = Remotes:WaitForChild("HitChest")
+local HitMeteor = Remotes:WaitForChild("HitMeteor")
 local Collect = Remotes:WaitForChild("Collect")
 local SpawnCoins = Remotes:WaitForChild("SpawnCoins")
+local SpawnMeteor = Remotes:WaitForChild("SpawnMeteor")
 local DataSync = Remotes:WaitForChild("DataSync")
 local ChestFx = Remotes:WaitForChild("ChestFx")
 local Notify = Remotes:WaitForChild("Notify")
 local Action = Remotes:WaitForChild("Action")
 
 local World = workspace:WaitForChild("Monde")
-local Chest = World:WaitForChild("Coffre") :: Model
-local Boards = World:WaitForChild("Panneaux")
+
+-- Attend que le serveur nous attribue une parcelle
+local plotName = player:GetAttribute("Plot")
+while not plotName do
+	player:GetAttributeChangedSignal("Plot"):Wait()
+	plotName = player:GetAttribute("Plot")
+end
+local Plot = World:WaitForChild("Parcelles"):WaitForChild(plotName) :: Model
+local Chest = Plot:WaitForChild("Coffre") :: Model
+local Boards = Plot:WaitForChild("Panneaux")
+local Altar = Plot:WaitForChild("AutelRunes")
 
 local Col = Config.Colors
 local FONT = Enum.Font.FredokaOne
 local fmt = Config.Format
+local GREY = Color3.fromRGB(105, 108, 135)
 
 ---------------------------------------------------------------------
 -- État local
@@ -1561,16 +2373,20 @@ local fmt = Config.Format
 local data: any = nil
 local chestInfo = { HP = 100, MaxHP = 100, OnGround = 0, ServerTime = os.time() }
 local timeOffset = 0
-local settings = { Sound = true, DamageNumbers = true, Particles = true }
+local settings = { Sound = true, Music = true, DamageNumbers = true, Particles = true }
 local listeners: { () -> () } = {}
-local coins: { [string]: any } = {} -- pièces visibles au sol
+local coins: { [string]: any } = {}
 
 local function onData(fn: () -> ())
 	table.insert(listeners, fn)
 end
 
+local function serverNow(): number
+	return os.time() + timeOffset
+end
+
 ---------------------------------------------------------------------
--- Petites fonctions utilitaires pour créer l'interface
+-- Outils d'interface
 ---------------------------------------------------------------------
 local function new(class: string, props: { [string]: any }?, children: { Instance }?): any
 	local inst = Instance.new(class)
@@ -1596,16 +2412,12 @@ local function corner(r: number?): UICorner
 	return new("UICorner", { CornerRadius = UDim.new(r or 0.2, 0) })
 end
 
-local function stroke(thick: number?, color: Color3?): UIStroke
-	return new("UIStroke", { Thickness = thick or 3, Color = color or Color3.new(0, 0, 0), ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual })
-end
-
 local function borderStroke(thick: number?, color: Color3?): UIStroke
 	return new("UIStroke", { Thickness = thick or 3, Color = color or Color3.new(0, 0, 0), ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
 end
 
-local function gradient(top: Color3, bottom: Color3): UIGradient
-	return new("UIGradient", { Color = ColorSequence.new(top, bottom), Rotation = 90 })
+local function gradient(top: Color3, bottom: Color3, rot: number?): UIGradient
+	return new("UIGradient", { Color = ColorSequence.new(top, bottom), Rotation = rot or 90 })
 end
 
 local function label(text: string, props: { [string]: any }?): TextLabel
@@ -1616,7 +2428,7 @@ local function label(text: string, props: { [string]: any }?): TextLabel
 		TextScaled = true,
 		TextColor3 = Color3.new(1, 1, 1),
 		Size = UDim2.fromScale(1, 1),
-	}, { stroke(2.5) })
+	}, { new("UIStroke", { Thickness = 2.5, Color = Color3.fromRGB(20, 15, 40) }) })
 	if props then
 		for k, v in props do
 			(l :: any)[k] = v
@@ -1629,8 +2441,34 @@ local function darker(c: Color3, f: number): Color3
 	return Color3.new(c.R * f, c.G * f, c.B * f)
 end
 
--- Bouton "gros et rebondissant" style simulateur
-local function button(text: string, color: Color3, props: { [string]: any }?, onClick: (() -> ())?): TextButton
+local function lighter(c: Color3, f: number): Color3
+	return c:Lerp(Color3.new(1, 1, 1), f)
+end
+
+-- Sons (doux, avec une petite variation de hauteur)
+local sounds: { [string]: Sound } = {}
+local soundCfg = Config.Sounds :: any
+for name, cfg in soundCfg do
+	sounds[name] = new("Sound", { SoundId = cfg.Id, Volume = cfg.Volume, Parent = SoundService })
+end
+local function play(name: string, pitchMult: number?)
+	if not settings.Sound then
+		return
+	end
+	local s = sounds[name]
+	if s then
+		local c = s:Clone()
+		c.PlaybackSpeed = (soundCfg[name].Pitch or 1) * (pitchMult or 1) * (0.95 + math.random() * 0.1)
+		c.Parent = SoundService
+		c:Play()
+		task.delay(3, function()
+			c:Destroy()
+		end)
+	end
+end
+
+-- Gros bouton rebondissant
+local function button(text: string, color: Color3, props: { [string]: any }?, onClick: (() -> ())?): (any, TextLabel)
 	local b = new("TextButton", {
 		AutoButtonColor = false,
 		BackgroundColor3 = Color3.new(1, 1, 1),
@@ -1639,12 +2477,12 @@ local function button(text: string, color: Color3, props: { [string]: any }?, on
 	}, {
 		corner(0.3),
 		borderStroke(3, darker(color, 0.45)),
-		gradient(color:Lerp(Color3.new(1, 1, 1), 0.25), color),
+		gradient(lighter(color, 0.25), color),
 	})
-	local txt = label(text, { Name = "Label", Size = UDim2.fromScale(0.9, 0.7), Position = UDim2.fromScale(0.05, 0.15), Parent = b })
+	local txt = label(text, { Name = "Label", Size = UDim2.fromScale(0.88, 0.66), Position = UDim2.fromScale(0.06, 0.17), Parent = b })
 	local scale = new("UIScale", { Parent = b })
 	b.MouseEnter:Connect(function()
-		TweenService:Create(scale, TweenInfo.new(0.12), { Scale = 1.06 }):Play()
+		TweenService:Create(scale, TweenInfo.new(0.12), { Scale = 1.05 }):Play()
 	end)
 	b.MouseLeave:Connect(function()
 		TweenService:Create(scale, TweenInfo.new(0.12), { Scale = 1 }):Play()
@@ -1653,23 +2491,26 @@ local function button(text: string, color: Color3, props: { [string]: any }?, on
 		TweenService:Create(scale, TweenInfo.new(0.06), { Scale = 0.92 }):Play()
 	end)
 	b.MouseButton1Up:Connect(function()
-		TweenService:Create(scale, TweenInfo.new(0.15, Enum.EasingStyle.Back), { Scale = 1.04 }):Play()
+		TweenService:Create(scale, TweenInfo.new(0.18, Enum.EasingStyle.Back), { Scale = 1.03 }):Play()
 	end)
-	if onClick then
-		b.Activated:Connect(onClick)
-	end
+	b.Activated:Connect(function()
+		play("UI")
+		if onClick then
+			onClick()
+		end
+	end)
 	if props then
 		for k, v in props do
 			(b :: any)[k] = v
 		end
 	end
-	return (b :: any), txt
+	return b, txt
 end
 
-local function setButtonColor(b: TextButton, color: Color3)
+local function setButtonColor(b: Instance, color: Color3)
 	local g = b:FindFirstChildOfClass("UIGradient")
 	if g then
-		g.Color = ColorSequence.new(color:Lerp(Color3.new(1, 1, 1), 0.25), color)
+		g.Color = ColorSequence.new(lighter(color, 0.25), color)
 	end
 	local s = b:FindFirstChildOfClass("UIStroke")
 	if s then
@@ -1677,23 +2518,42 @@ local function setButtonColor(b: TextButton, color: Color3)
 	end
 end
 
----------------------------------------------------------------------
--- Sons
----------------------------------------------------------------------
-local sounds: { [string]: Sound } = {}
-for name, id in Config.Sounds do
-	sounds[name] = new("Sound", { SoundId = id, Volume = 0.4, Parent = SoundService })
-end
-local function play(name: string, pitch: number?)
-	if not settings.Sound then
-		return
+-- Vrai hexagone dessiné avec 3 rectangles tournés (0°, 60°, 120°)
+local function hexagon(parent: Instance, center: Vector2, radius: number, z: number)
+	local holder = new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(center.X, center.Y),
+		Size = UDim2.fromOffset(radius * 2, radius * 2),
+		BackgroundTransparency = 1,
+		ZIndex = z,
+		Parent = parent,
+	})
+	local border, fill = {}, {}
+	local function rects(r: number, list: { Frame }, zi: number)
+		for i, rot in { 0, 60, 120 } do
+			list[i] = new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromOffset(math.sqrt(3) * r, r),
+				Rotation = rot,
+				BorderSizePixel = 0,
+				BackgroundColor3 = Color3.new(1, 1, 1),
+				ZIndex = zi,
+				Parent = holder,
+			}, { new("UIGradient", { Rotation = 90 - rot }) })
+		end
 	end
-	local s = sounds[name]
-	if s then
-		s.PlaybackSpeed = pitch or 1
-		s.TimePosition = 0
-		s:Play()
+	rects(radius, border, z)
+	rects(radius - 6, fill, z + 1)
+	local function setColors(fillColor: Color3, borderColor: Color3)
+		for _, f in fill do
+			(f:FindFirstChildOfClass("UIGradient") :: UIGradient).Color = ColorSequence.new(lighter(fillColor, 0.3), fillColor)
+		end
+		for _, f in border do
+			(f:FindFirstChildOfClass("UIGradient") :: UIGradient).Color = ColorSequence.new(borderColor)
+		end
 	end
+	return holder, setColors
 end
 
 ---------------------------------------------------------------------
@@ -1709,93 +2569,190 @@ local screen = new("ScreenGui", {
 local uiScale = new("UIScale", { Parent = screen })
 local function updateScale()
 	local vp = camera.ViewportSize
-	uiScale.Scale = math.clamp(math.min(vp.Y / 1000, vp.X / 1500), 0.5, 1.25)
+	uiScale.Scale = math.clamp(math.min(vp.Y / 1000, vp.X / 1500), 0.45, 1.2)
 end
 updateScale()
 camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
 
--- Barre du haut (progression vers le prochain prestige)
+-- Barre du haut
 local topBar = new("Frame", {
-	Name = "TopBar",
 	AnchorPoint = Vector2.new(0.5, 0),
 	Position = UDim2.new(0.5, 0, 0, 10),
-	Size = UDim2.fromOffset(560, 52),
+	Size = UDim2.fromOffset(560, 54),
 	BackgroundColor3 = Color3.new(1, 1, 1),
 	Parent = screen,
-}, { corner(0.5), borderStroke(4, Color3.fromRGB(110, 40, 10)), gradient(Color3.fromRGB(70, 35, 25), Color3.fromRGB(40, 20, 15)) })
-local topFill = new("Frame", {
-	Size = UDim2.fromScale(0, 1),
+}, { corner(0.5), borderStroke(4, Color3.fromRGB(110, 40, 10)), gradient(Color3.fromRGB(80, 40, 28), Color3.fromRGB(45, 22, 16)) })
+local topFill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), Parent = topBar }, {
+	corner(0.5),
+	gradient(lighter(Col.Orange, 0.35), Col.OrangeDark),
+})
+new("Frame", {
+	Size = UDim2.new(1, -24, 0.3, 0),
+	Position = UDim2.new(0, 12, 0.08, 0),
 	BackgroundColor3 = Color3.new(1, 1, 1),
+	BackgroundTransparency = 0.82,
+	ZIndex = 2,
 	Parent = topBar,
-}, { corner(0.5), gradient(Col.Orange:Lerp(Color3.new(1, 1, 1), 0.3), Col.OrangeDark) })
-local topText = label("0/5k Pièces", { Size = UDim2.fromScale(0.94, 0.8), Position = UDim2.fromScale(0.03, 0.1), ZIndex = 2, Parent = topBar })
+}, { corner(1) })
+local topText = label("0/5k Pièces", { Size = UDim2.fromScale(0.94, 0.78), Position = UDim2.fromScale(0.03, 0.11), ZIndex = 3, Parent = topBar })
 local topSub = label("Progression vers le prestige 1", {
 	AnchorPoint = Vector2.new(0.5, 0),
-	Position = UDim2.new(0.5, 0, 0, 66),
-	Size = UDim2.fromOffset(500, 28),
+	Position = UDim2.new(0.5, 0, 0, 68),
+	Size = UDim2.fromOffset(500, 26),
 	Parent = screen,
 })
+
+-- Bandeau événement
+local eventBanner = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 98),
+	Size = UDim2.fromOffset(420, 34),
+	BackgroundColor3 = Color3.new(1, 1, 1),
+	Parent = screen,
+}, { corner(0.5), borderStroke(3, Color3.fromRGB(30, 20, 50)), gradient(Col.Purple, Col.PurpleDark) })
+local eventText = label("", { Size = UDim2.fromScale(0.94, 0.72), Position = UDim2.fromScale(0.03, 0.14), Parent = eventBanner })
 local boostText = label("", {
 	AnchorPoint = Vector2.new(0.5, 0),
-	Position = UDim2.new(0.5, 0, 0, 96),
+	Position = UDim2.new(0.5, 0, 0, 142),
 	Size = UDim2.fromOffset(400, 24),
 	TextColor3 = Col.Gold,
 	Visible = false,
 	Parent = screen,
 })
 
--- Compteur de pièces à droite
+-- Compteur de pièces (droite)
 local coinPill = new("Frame", {
 	AnchorPoint = Vector2.new(1, 0.5),
-	Position = UDim2.new(1, -12, 0.36, 0),
-	Size = UDim2.fromOffset(250, 58),
+	Position = UDim2.new(1, -12, 0.34, 0),
+	Size = UDim2.fromOffset(260, 60),
 	BackgroundColor3 = Color3.new(1, 1, 1),
 	Parent = screen,
-}, { corner(0.5), borderStroke(4, Col.GoldDark), gradient(Color3.fromRGB(255, 235, 110), Col.Gold) })
+}, { corner(0.5), borderStroke(4, Col.GoldDark), gradient(Color3.fromRGB(255, 238, 120), Col.Gold) })
 local coinIcon = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.02, 0.5),
-	Size = UDim2.fromOffset(76, 76),
-	BackgroundColor3 = Col.Gold,
+	Size = UDim2.fromOffset(78, 78),
+	BackgroundColor3 = Color3.new(1, 1, 1),
 	Parent = coinPill,
-}, { corner(1), borderStroke(5, Col.GoldDark), gradient(Color3.fromRGB(255, 245, 150), Color3.fromRGB(255, 190, 0)) })
-label("$", { Size = UDim2.fromScale(0.6, 0.6), Position = UDim2.fromScale(0.2, 0.2), TextColor3 = Color3.fromRGB(255, 250, 200), Parent = coinIcon })
+}, { corner(1), borderStroke(5, Col.GoldDark), gradient(Color3.fromRGB(255, 248, 160), Color3.fromRGB(255, 185, 0)) })
+new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromScale(0.62, 0.62),
+	BackgroundColor3 = Color3.fromRGB(255, 205, 30),
+	Parent = coinIcon,
+}, { corner(1), borderStroke(3, Color3.fromRGB(230, 160, 0)) })
 local coinText = label("0", { Size = UDim2.fromScale(0.66, 0.74), Position = UDim2.fromScale(0.3, 0.13), TextXAlignment = Enum.TextXAlignment.Right, Parent = coinPill })
 local coinScale = new("UIScale", { Parent = coinPill })
+local perSecText = label("+0/s", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -16, 0.34, 34),
+	Size = UDim2.fromOffset(220, 28),
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Color3.fromRGB(190, 255, 170),
+	Parent = screen,
+})
 local ticketText = label("🎟️ 0", {
 	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -16, 0.36, 36),
-	Size = UDim2.fromOffset(160, 34),
+	Position = UDim2.new(1, -16, 0.34, 64),
+	Size = UDim2.fromOffset(160, 30),
 	TextXAlignment = Enum.TextXAlignment.Right,
+	Parent = screen,
+})
+local multText = label("x1", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -16, 0.34, 96),
+	Size = UDim2.fromOffset(240, 26),
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = Color3.fromRGB(255, 200, 120),
+	Parent = screen,
+})
+local gainLbl = label("", {
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -24, 0.34, -56),
+	Size = UDim2.fromOffset(240, 40),
+	TextColor3 = Col.Gold,
+	TextTransparency = 1,
 	Parent = screen,
 })
 
 ---------------------------------------------------------------------
--- Panneaux (fenêtres)
+-- Notifications
+---------------------------------------------------------------------
+local toastHolder = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 172),
+	Size = UDim2.fromOffset(640, 300),
+	BackgroundTransparency = 1,
+	ZIndex = 50,
+	Parent = screen,
+}, { new("UIListLayout", { Padding = UDim.new(0, 8), HorizontalAlignment = Enum.HorizontalAlignment.Center }) })
+
+local function toast(text: string, color: Color3?)
+	local c = color or Col.Purple
+	local f = new("Frame", {
+		Size = UDim2.fromOffset(600, 46),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		ZIndex = 50,
+		Parent = toastHolder,
+	}, { corner(0.45), borderStroke(3, darker(c, 0.45)), gradient(lighter(c, 0.2), c) })
+	label(text, { Size = UDim2.fromScale(0.94, 0.66), Position = UDim2.fromScale(0.03, 0.17), ZIndex = 51, Parent = f })
+	local sc = new("UIScale", { Scale = 0.3, Parent = f })
+	TweenService:Create(sc, TweenInfo.new(0.3, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	task.delay(3.2, function()
+		TweenService:Create(sc, TweenInfo.new(0.25), { Scale = 0 }):Play()
+		task.wait(0.3)
+		f:Destroy()
+	end)
+end
+
+Notify.OnClientEvent:Connect(function(text: string, kind: string)
+	local c = if kind == "prestige" then Col.Orange elseif kind == "reward" then Col.GreenDark elseif kind == "event" then Col.Pink else Col.Purple
+	toast(text, c)
+	play("Buy")
+end)
+
+local function act(name: string, ...: any): (boolean, any)
+	local args = table.pack(...)
+	local ok, res, extra = pcall(function()
+		return Action:InvokeServer(name, table.unpack(args, 1, args.n))
+	end)
+	if not ok then
+		return false, nil
+	end
+	if not res and type(extra) == "string" then
+		toast(extra, Col.Red)
+	end
+	return res, extra
+end
+
+---------------------------------------------------------------------
+-- Fenêtres
 ---------------------------------------------------------------------
 local panels: { [string]: Frame } = {}
 local openPanel: string? = nil
 
-local function makePanel(name: string, title: string, color: Color3): (Frame, Frame)
+local function makePanel(name: string, title: string, color: Color3, size: Vector2?): (Frame, Frame)
+	local sz = size or Vector2.new(860, 580)
 	local frame = new("Frame", {
 		Name = name,
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.52),
-		Size = UDim2.fromOffset(820, 560),
+		Position = UDim2.fromScale(0.5, 0.53),
+		Size = UDim2.fromOffset(sz.X, sz.Y),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		Visible = false,
 		ZIndex = 10,
 		Parent = screen,
-	}, { corner(0.06), borderStroke(5, Color3.fromRGB(15, 15, 35)), gradient(Color3.fromRGB(46, 50, 98), Color3.fromRGB(28, 30, 64)) })
+	}, { corner(0.05), borderStroke(5, Color3.fromRGB(15, 15, 35)), gradient(Color3.fromRGB(48, 52, 104), Color3.fromRGB(26, 28, 62)) })
 	new("UIScale", { Parent = frame })
 	local header = new("Frame", {
-		Size = UDim2.new(1, 0, 0, 96),
+		Size = UDim2.new(1, 0, 0, 84),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		ZIndex = 11,
 		Parent = frame,
-	}, { corner(0.4), gradient(color:Lerp(Color3.new(1, 1, 1), 0.3), color) })
-	label(title, { Size = UDim2.new(0.7, 0, 0.75, 0), Position = UDim2.fromScale(0.04, 0.12), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 12, Parent = header })
-	local close = button("X", Col.Red, { Size = UDim2.fromOffset(64, 64), Position = UDim2.new(1, -80, 0, 16), ZIndex = 12, Parent = header })
+	}, { corner(0.35), gradient(lighter(color, 0.3), color) })
+	label(title, { Size = UDim2.new(0.7, 0, 0.7, 0), Position = UDim2.fromScale(0.035, 0.15), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 12, Parent = header })
+	local close = button("X", Col.Red, { Size = UDim2.fromOffset(58, 58), Position = UDim2.new(1, -72, 0, 13), ZIndex = 12, Parent = header })
 	close.Label.ZIndex = 13
 	close.Activated:Connect(function()
 		frame.Visible = false
@@ -1803,8 +2760,8 @@ local function makePanel(name: string, title: string, color: Color3): (Frame, Fr
 	end)
 	local body = new("Frame", {
 		Name = "Body",
-		Position = UDim2.new(0, 24, 0, 112),
-		Size = UDim2.new(1, -48, 1, -132),
+		Position = UDim2.new(0, 24, 0, 100),
+		Size = UDim2.new(1, -48, 1, -118),
 		BackgroundTransparency = 1,
 		ZIndex = 11,
 		Parent = frame,
@@ -1833,77 +2790,20 @@ local function togglePanel(name: string)
 	local sc = f:FindFirstChildOfClass("UIScale") :: UIScale
 	sc.Scale = 0.6
 	TweenService:Create(sc, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Scale = 1 }):Play()
-	play("Buy", 1.4)
-end
-
--- Fonction générique pour lancer une action serveur avec message d'erreur
-local toast: (string, Color3?) -> ()
-local function act(name: string, ...: any): (boolean, any)
-	local ok, res, extra = pcall(function(...)
-		return Action:InvokeServer(name, ...)
-	end, ...)
-	if not ok then
-		return false, nil
-	end
-	if not res and extra then
-		toast(extra, Col.Red)
-	end
-	return res, extra
 end
 
 ---------------------------------------------------------------------
--- Notifications
----------------------------------------------------------------------
-local toastHolder = new("Frame", {
-	AnchorPoint = Vector2.new(0.5, 0),
-	Position = UDim2.new(0.5, 0, 0, 128),
-	Size = UDim2.fromOffset(600, 300),
-	BackgroundTransparency = 1,
-	ZIndex = 50,
-	Parent = screen,
-}, { new("UIListLayout", { Padding = UDim.new(0, 8), HorizontalAlignment = Enum.HorizontalAlignment.Center }) })
-
-toast = function(text: string, color: Color3?)
-	local f = new("Frame", {
-		Size = UDim2.fromOffset(460, 48),
-		BackgroundColor3 = color or Col.Purple,
-		ZIndex = 50,
-		Parent = toastHolder,
-	}, { corner(0.4), borderStroke(3, darker(color or Col.Purple, 0.45)) })
-	local l = label(text, { Size = UDim2.fromScale(0.92, 0.7), Position = UDim2.fromScale(0.04, 0.15), ZIndex = 51, Parent = f })
-	local sc = new("UIScale", { Scale = 0.3, Parent = f })
-	TweenService:Create(sc, TweenInfo.new(0.3, Enum.EasingStyle.Back), { Scale = 1 }):Play()
-	task.delay(2.6, function()
-		TweenService:Create(f, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
-		TweenService:Create(l, TweenInfo.new(0.4), { TextTransparency = 1 }):Play()
-		local s = f:FindFirstChildOfClass("UIStroke")
-		if s then
-			TweenService:Create(s, TweenInfo.new(0.4), { Transparency = 1 }):Play()
-		end
-		task.wait(0.45)
-		f:Destroy()
-	end)
-end
-
-Notify.OnClientEvent:Connect(function(text: string, kind: string)
-	local c = if kind == "prestige" then Col.Orange elseif kind == "reward" then Col.Green else Col.Purple
-	toast(text, c)
-	play("Buy", 1.2)
-end)
-
----------------------------------------------------------------------
--- Boutons du menu de gauche (style simulateur : carré coloré + icône + nom)
+-- Menu de gauche (carrés colorés : icône + nom + touche)
 ---------------------------------------------------------------------
 local menu = new("Frame", {
 	AnchorPoint = Vector2.new(0, 0.5),
 	Position = UDim2.new(0, 14, 0.52, 0),
-	Size = UDim2.fromOffset(200, 420),
+	Size = UDim2.fromOffset(200, 440),
 	BackgroundTransparency = 1,
 	Parent = screen,
-}, {
-	new("UIGridLayout", { CellSize = UDim2.fromOffset(94, 94), CellPadding = UDim2.fromOffset(10, 10), SortOrder = Enum.SortOrder.LayoutOrder }),
-})
+}, { new("UIGridLayout", { CellSize = UDim2.fromOffset(94, 94), CellPadding = UDim2.fromOffset(10, 10), SortOrder = Enum.SortOrder.LayoutOrder }) })
 
+local isAdmin = player:GetAttribute("IsAdmin") == true
 local menuItems = {
 	{ Panel = "Boutique", Icon = "🛒", Name = "Boutique", Key = Enum.KeyCode.P, Color = Col.Orange },
 	{ Panel = "Talents", Icon = "🌳", Name = "Talents", Key = Enum.KeyCode.T, Color = Col.Green },
@@ -1911,26 +2811,26 @@ local menuItems = {
 	{ Panel = "Quetes", Icon = "📜", Name = "Quêtes", Key = Enum.KeyCode.Q, Color = Col.Gold },
 	{ Panel = "Stats", Icon = "📊", Name = "Stats", Key = Enum.KeyCode.F, Color = Col.Blue },
 	{ Panel = "Parametres", Icon = "⚙️", Name = "Réglages", Key = Enum.KeyCode.Z, Color = Color3.fromRGB(110, 120, 160) },
+	{ Panel = "Admin", Icon = "🛡️", Name = "Admin", Key = Enum.KeyCode.K, Color = Col.Red, AdminOnly = true },
 }
 local keyMap: { [Enum.KeyCode]: string } = {}
 local menuBadges: { [string]: Frame } = {}
 
 for i, item in menuItems do
+	if item.AdminOnly and not isAdmin then
+		continue
+	end
 	local b = button("", item.Color, { LayoutOrder = i, Parent = menu }, function()
 		togglePanel(item.Panel)
 	end)
 	b.Label:Destroy()
-	label(item.Icon, { Size = UDim2.fromScale(0.6, 0.52), Position = UDim2.fromScale(0.2, 0.06), Parent = b })
-	label(item.Name, { Size = UDim2.fromScale(0.94, 0.28), Position = UDim2.fromScale(0.03, 0.64), Parent = b })
-	label("[" .. item.Key.Name .. "]", {
-		Size = UDim2.fromOffset(34, 22),
-		Position = UDim2.new(1, -30, 0, -6),
-		TextColor3 = Col.Gold,
-		Parent = b,
-	})
+	label(item.Icon, { Size = UDim2.fromScale(0.56, 0.5), Position = UDim2.fromScale(0.22, 0.08), Parent = b })
+	label(item.Name, { Size = UDim2.fromScale(0.94, 0.26), Position = UDim2.fromScale(0.03, 0.64), Parent = b })
+	label("[" .. item.Key.Name .. "]", { Size = UDim2.fromOffset(34, 22), Position = UDim2.new(1, -30, 0, -6), TextColor3 = Col.Gold, Parent = b })
 	local badge = new("Frame", {
-		Size = UDim2.fromOffset(22, 22),
-		Position = UDim2.new(0, -6, 0, -6),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Size = UDim2.fromOffset(24, 24),
+		Position = UDim2.fromOffset(6, 6),
 		BackgroundColor3 = Col.Red,
 		Visible = false,
 		Parent = b,
@@ -1940,23 +2840,44 @@ for i, item in menuItems do
 	keyMap[item.Key] = item.Panel
 end
 
+-- les badges "!" pulsent
+task.spawn(function()
+	local big = false
+	while true do
+		big = not big
+		for _, badge in menuBadges do
+			if badge.Visible then
+				TweenService:Create(badge, TweenInfo.new(0.4), { Size = if big then UDim2.fromOffset(30, 30) else UDim2.fromOffset(24, 24) }):Play()
+			end
+		end
+		task.wait(0.45)
+	end
+end)
+
+local function setBadge(name: string, on: boolean)
+	local b = menuBadges[name]
+	if b then
+		b.Visible = on
+	end
+end
+
 ---------------------------------------------------------------------
--- Carte de quête en bas de l'écran
+-- Carte de quête
 ---------------------------------------------------------------------
 local questCard = new("TextButton", {
 	AutoButtonColor = false,
 	Text = "",
 	AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.new(0.5, 0, 1, -40),
-	Size = UDim2.fromOffset(560, 150),
+	Size = UDim2.fromOffset(560, 140),
 	BackgroundColor3 = Color3.new(1, 1, 1),
 	Parent = screen,
 }, { corner(0.14), borderStroke(5, Color3.fromRGB(20, 30, 20)), gradient(Color3.fromRGB(150, 245, 230), Color3.fromRGB(215, 240, 160)) })
-local questIcon = label("⬆️", { Size = UDim2.fromOffset(110, 110), Position = UDim2.fromOffset(18, 20), Parent = questCard })
-local questTitle = label("Quête", { Size = UDim2.new(1, -170, 0, 46), Position = UDim2.fromOffset(150, 14), Parent = questCard })
+local questIcon = label("⬆️", { Size = UDim2.fromOffset(100, 100), Position = UDim2.fromOffset(18, 20), Parent = questCard })
+local questTitle = label("Quête", { Size = UDim2.new(1, -170, 0, 44), Position = UDim2.fromOffset(140, 14), Parent = questCard })
 local questBar = new("Frame", {
-	Size = UDim2.new(1, -180, 0, 40),
-	Position = UDim2.fromOffset(150, 72),
+	Size = UDim2.new(1, -170, 0, 38),
+	Position = UDim2.fromOffset(140, 70),
 	BackgroundColor3 = Color3.fromRGB(30, 50, 40),
 	Parent = questCard,
 }, { corner(0.4), borderStroke(3, Color3.fromRGB(15, 25, 15)) })
@@ -1965,13 +2886,13 @@ local questProg = label("0/0", { Size = UDim2.fromScale(1, 0.8), Position = UDim
 local questReward = label("Récompense : 1 ticket", {
 	AnchorPoint = Vector2.new(0.5, 0),
 	Position = UDim2.new(0.5, 0, 1, 4),
-	Size = UDim2.fromOffset(320, 26),
+	Size = UDim2.fromOffset(360, 26),
 	TextColor3 = Col.Gold,
 	Parent = questCard,
 })
 questCard.Activated:Connect(function()
 	if act("ClaimQuest") then
-		play("Buy", 1.3)
+		play("Buy", 1.2)
 	end
 end)
 
@@ -1989,25 +2910,16 @@ do
 		CanvasSize = UDim2.new(),
 		ZIndex = 12,
 		Parent = body,
-	}, { new("UIListLayout", { Padding = UDim.new(0, 14), HorizontalAlignment = Enum.HorizontalAlignment.Center }) })
+	}, { new("UIListLayout", { Padding = UDim.new(0, 14), HorizontalAlignment = Enum.HorizontalAlignment.Center }), new("UIPadding", { PaddingTop = UDim.new(0, 6) }) })
 
-	-- Carte VIP
-	local vip = new("Frame", {
-		Size = UDim2.new(1, -20, 0, 170),
-		BackgroundColor3 = Color3.new(1, 1, 1),
-		ZIndex = 12,
-		Parent = scroll,
-	}, { corner(0.12), borderStroke(4, Col.GoldDark), gradient(Color3.fromRGB(255, 225, 110), Color3.fromRGB(255, 170, 30)) })
-	label("👑 VIP", { Size = UDim2.fromOffset(260, 60), Position = UDim2.fromOffset(24, 14), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = vip })
-	label("x1.5 pièces • x1.2 chance des runes • pour toujours", {
-		Size = UDim2.new(0.62, 0, 0, 30),
-		Position = UDim2.fromOffset(24, 82),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = Color3.fromRGB(255, 255, 230),
-		ZIndex = 13,
-		Parent = vip,
+	local vip = new("Frame", { Size = UDim2.new(1, -20, 0, 160), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 12, Parent = scroll }, {
+		corner(0.12),
+		borderStroke(4, Col.GoldDark),
+		gradient(Color3.fromRGB(255, 225, 110), Color3.fromRGB(255, 165, 30)),
 	})
-	local vipBtn = button("Acheter", Col.Green, { Size = UDim2.fromOffset(200, 70), Position = UDim2.new(1, -224, 0.5, -35), ZIndex = 13, Parent = vip }, function()
+	label("👑 VIP", { Size = UDim2.fromOffset(260, 60), Position = UDim2.fromOffset(24, 14), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = vip })
+	label("x1.5 pièces • +20% chance des runes • pour toujours", { Size = UDim2.new(0.62, 0, 0, 30), Position = UDim2.fromOffset(24, 84), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = vip })
+	local vipBtn = button("Acheter", Col.Green, { Size = UDim2.fromOffset(200, 68), Position = UDim2.new(1, -224, 0.5, -34), ZIndex = 13, Parent = vip }, function()
 		act("BuyProduct", "Vip")
 	end)
 	vipBtn.Label.ZIndex = 14
@@ -2018,18 +2930,17 @@ do
 	local cardColors = { Col.Pink, Col.Gold, Col.Blue }
 	for i, p in Config.Shop.Products do
 		local c = cardColors[(i - 1) % #cardColors + 1]
-		local card = new("Frame", {
-			Size = UDim2.new(1, -20, 0, 120),
-			BackgroundColor3 = Color3.new(1, 1, 1),
-			ZIndex = 12,
-			Parent = scroll,
-		}, { corner(0.15), borderStroke(4, darker(c, 0.45)), gradient(c:Lerp(Color3.new(1, 1, 1), 0.3), c) })
-		label(p.Icon, { Size = UDim2.fromOffset(90, 90), Position = UDim2.fromOffset(16, 15), ZIndex = 13, Parent = card })
-		label(p.Name, { Size = UDim2.new(0.5, 0, 0, 48), Position = UDim2.fromOffset(120, 14), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = card })
-		label(p.Desc, { Size = UDim2.new(0.5, 0, 0, 30), Position = UDim2.fromOffset(120, 68), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = card })
+		local card = new("Frame", { Size = UDim2.new(1, -20, 0, 116), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 12, Parent = scroll }, {
+			corner(0.15),
+			borderStroke(4, darker(c, 0.45)),
+			gradient(lighter(c, 0.3), c),
+		})
+		label(p.Icon, { Size = UDim2.fromOffset(86, 86), Position = UDim2.fromOffset(16, 15), ZIndex = 13, Parent = card })
+		label(p.Name, { Size = UDim2.new(0.5, 0, 0, 46), Position = UDim2.fromOffset(116, 14), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = card })
+		label(p.Desc, { Size = UDim2.new(0.5, 0, 0, 28), Position = UDim2.fromOffset(116, 66), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = card })
 		local b = button(if p.ProductId == 0 then "Bientôt" else ("R$ " .. p.Price), Col.Green, {
-			Size = UDim2.fromOffset(180, 66),
-			Position = UDim2.new(1, -200, 0.5, -33),
+			Size = UDim2.fromOffset(180, 64),
+			Position = UDim2.new(1, -200, 0.5, -32),
 			ZIndex = 13,
 			Parent = card,
 		}, function()
@@ -2040,239 +2951,458 @@ do
 end
 
 ---------------------------------------------------------------------
--- TALENTS (arbre en nid d'abeille)
+-- TALENTS : nid d'abeille + fiche détaillée
 ---------------------------------------------------------------------
 do
-	local _, body = makePanel("Talents", "🌳 Arbre de talents", Col.Green)
-	local ticketsLbl = label("🎟️ 0 tickets", {
-		Size = UDim2.fromOffset(260, 36),
-		Position = UDim2.new(1, -270, 0, -4),
-		TextXAlignment = Enum.TextXAlignment.Right,
-		TextColor3 = Col.Gold,
-		ZIndex = 14,
+	local _, body = makePanel("Talents", "🌳 Arbre de talents", Col.Green, Vector2.new(900, 600))
+	local tree = new("Frame", {
+		Size = UDim2.new(0, 540, 1, 0),
+		BackgroundColor3 = Color3.fromRGB(18, 20, 46),
+		BackgroundTransparency = 0.2,
+		ClipsDescendants = true,
+		ZIndex = 11,
 		Parent = body,
-	})
-	local info = label("Clique sur un talent pour l'améliorer. Les talents restent après un prestige !", {
-		Size = UDim2.new(1, 0, 0, 26),
-		Position = UDim2.new(0, 0, 1, -26),
-		ZIndex = 13,
-		TextColor3 = Color3.fromRGB(200, 205, 240),
-		Parent = body,
-	})
-	local _ = info
-	local center = Vector2.new(386, 200)
-	local hexSize = 70
+	}, { corner(0.05) })
+	local areaH = 482
+	local center = Vector2.new(270, areaH / 2)
+	local spacing = 56
+	local R = 50
 	local function hexPos(q: number, r: number): Vector2
-		local x = hexSize * (math.sqrt(3) * q + math.sqrt(3) / 2 * r)
-		local y = hexSize * (1.5 * r)
-		return center + Vector2.new(x, y)
+		return center + Vector2.new(spacing * math.sqrt(3) * (q + r / 2), spacing * 1.5 * r)
 	end
 
-	-- Liens entre talents
 	for _, t in Config.Talents do
 		if t.Requires then
-			local parent = Config.TalentById[t.Requires]
-			local a, b = hexPos(t.Q, t.R), hexPos(parent.Q, parent.R)
-			local mid = (a + b) / 2
-			local d = b - a
+			local p = Config.TalentById[t.Requires]
+			local a, b = hexPos(t.Q, t.R), hexPos(p.Q, p.R)
+			local mid, d = (a + b) / 2, b - a
 			new("Frame", {
+				Name = "Lien_" .. t.Id,
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromOffset(mid.X, mid.Y),
-				Size = UDim2.fromOffset(d.Magnitude, 12),
+				Size = UDim2.fromOffset(d.Magnitude, 14),
 				Rotation = math.deg(math.atan2(d.Y, d.X)),
-				BackgroundColor3 = Color3.fromRGB(80, 86, 140),
+				BackgroundColor3 = Color3.fromRGB(70, 76, 130),
 				BorderSizePixel = 0,
 				ZIndex = 12,
-				Parent = body,
+				Parent = tree,
 			}, { corner(1) })
 		end
 	end
 
+	local info = new("Frame", {
+		Position = UDim2.new(0, 556, 0, 0),
+		Size = UDim2.new(1, -556, 1, 0),
+		BackgroundColor3 = Color3.fromRGB(18, 20, 46),
+		BackgroundTransparency = 0.2,
+		ZIndex = 11,
+		Parent = body,
+	}, { corner(0.06) })
+	local ticketsLbl = label("🎟️ 0", { Size = UDim2.new(0.9, 0, 0, 40), Position = UDim2.new(0.05, 0, 0, 10), TextColor3 = Col.Gold, ZIndex = 12, Parent = info })
+	local _, setBigHex = hexagon(info, Vector2.new(148, 128), 62, 12)
+	local bigIcon = label("🌳", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(148, 128), Size = UDim2.fromOffset(64, 64), ZIndex = 15, Parent = info })
+	local nameLbl = label("Racines", { Size = UDim2.new(0.92, 0, 0, 38), Position = UDim2.new(0.04, 0, 0, 198), ZIndex = 12, Parent = info })
+	local lvlLbl = label("0/1", { Size = UDim2.new(0.6, 0, 0, 28), Position = UDim2.new(0.2, 0, 0, 238), TextColor3 = Color3.fromRGB(200, 210, 255), ZIndex = 12, Parent = info })
+	local descLbl = label("", {
+		Size = UDim2.new(0.9, 0, 0, 60),
+		Position = UDim2.new(0.05, 0, 0, 272),
+		TextScaled = false,
+		TextSize = 22,
+		TextWrapped = true,
+		TextColor3 = Color3.fromRGB(220, 225, 255),
+		ZIndex = 12,
+		Parent = info,
+	})
+	local effLbl = label("", { Size = UDim2.new(0.9, 0, 0, 30), Position = UDim2.new(0.05, 0, 0, 338), TextColor3 = Color3.fromRGB(150, 255, 160), ZIndex = 12, Parent = info })
+	local buyBtn, buyTxt = button("Améliorer", Col.Green, { Size = UDim2.new(0.86, 0, 0, 64), Position = UDim2.new(0.07, 0, 1, -82), ZIndex = 12, Parent = info })
+	buyTxt.ZIndex = 13
+
+	local selected = "Root"
 	local nodes = {}
+	local refreshInfo: () -> ()
+
 	for _, t in Config.Talents do
 		local p = hexPos(t.Q, t.R)
-		local b = button("", t.Color, {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromOffset(p.X, p.Y),
-			Size = UDim2.fromOffset(104, 104),
-			ZIndex = 13,
-			Parent = body,
-		})
-		b.Label:Destroy()
-		local cr = b:FindFirstChildOfClass("UICorner") :: UICorner
-		cr.CornerRadius = UDim.new(0.35, 0)
-		local lvl = label("0/1", { Size = UDim2.new(0.8, 0, 0, 22), Position = UDim2.new(0.1, 0, 0, 6), ZIndex = 14, Parent = b })
-		local icon = label(t.Icon, { Size = UDim2.fromScale(0.5, 0.42), Position = UDim2.fromScale(0.25, 0.28), ZIndex = 14, Parent = b })
-		local cost = label("🎟️" .. t.Cost, { Size = UDim2.new(0.8, 0, 0, 22), Position = UDim2.new(0.1, 0, 1, -28), ZIndex = 14, TextColor3 = Col.Gold, Parent = b })
-
-		-- info-bulle au survol
-		local tip = new("Frame", {
-			AnchorPoint = Vector2.new(0.5, 1),
-			Position = UDim2.new(0.5, 0, 0, -8),
-			Size = UDim2.fromOffset(250, 70),
-			BackgroundColor3 = Color3.fromRGB(20, 22, 50),
-			Visible = false,
-			ZIndex = 30,
-			Parent = b,
-		}, { corner(0.2), borderStroke(3, t.Color) })
-		label(t.Name, { Size = UDim2.new(0.92, 0, 0, 28), Position = UDim2.fromOffset(10, 4), ZIndex = 31, Parent = tip })
-		label(t.Desc, { Size = UDim2.new(0.92, 0, 0, 26), Position = UDim2.fromOffset(10, 36), ZIndex = 31, TextColor3 = Color3.fromRGB(200, 210, 255), Parent = tip })
-		b.MouseEnter:Connect(function()
-			tip.Visible = true
+		local holder, setColors = hexagon(tree, p, R, 13)
+		local icon = label(t.Icon, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(40, 40), ZIndex = 16, Parent = holder })
+		local lvl = label("0/1", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.fromOffset(60, 18), ZIndex = 16, Parent = holder })
+		local cost = label("", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -10), Size = UDim2.fromOffset(64, 18), TextColor3 = Col.Gold, ZIndex = 16, Parent = holder })
+		local hit = new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(0.86, 0.86), Position = UDim2.fromScale(0.07, 0.07), ZIndex = 17, Parent = holder })
+		local sc = new("UIScale", { Parent = holder })
+		hit.MouseEnter:Connect(function()
+			TweenService:Create(sc, TweenInfo.new(0.12), { Scale = 1.08 }):Play()
 		end)
-		b.MouseLeave:Connect(function()
-			tip.Visible = false
+		hit.MouseLeave:Connect(function()
+			TweenService:Create(sc, TweenInfo.new(0.12), { Scale = if selected == t.Id then 1.05 else 1 }):Play()
 		end)
-		b.Activated:Connect(function()
-			if act("BuyTalent", t.Id) then
-				play("Buy", 1.1)
-			end
+		hit.Activated:Connect(function()
+			selected = t.Id
+			play("UI")
+			sc.Scale = 0.9
+			TweenService:Create(sc, TweenInfo.new(0.25, Enum.EasingStyle.Back), { Scale = 1.05 }):Play()
+			refreshInfo()
 		end)
-		nodes[t.Id] = { Button = b, Level = lvl, Icon = icon, Cost = cost, Talent = t }
+		nodes[t.Id] = { Talent = t, SetColors = setColors, Icon = icon, Level = lvl, Cost = cost, Scale = sc }
 	end
+
+	local function state(t: any): (number, boolean, boolean)
+		local l = data.Talents[t.Id] or 0
+		local unlocked = t.Requires == nil or (data.Talents[t.Requires] or 0) > 0
+		local canBuy = unlocked and l < t.Max and data.Tickets >= Config.TalentCost(t, l)
+		return l, unlocked, canBuy
+	end
+
+	refreshInfo = function()
+		if not data then
+			return
+		end
+		local t = Config.TalentById[selected]
+		local l, unlocked, canBuy = state(t)
+		setBigHex(if unlocked then t.Color else GREY, Col.Gold)
+		bigIcon.Text = if unlocked then t.Icon else "🔒"
+		nameLbl.Text = t.Name
+		lvlLbl.Text = "Niveau " .. l .. "/" .. t.Max
+		descLbl.Text = if unlocked then t.Desc else ("🔒 Débloque d'abord : " .. Config.TalentById[t.Requires :: string].Name)
+		if l >= t.Max then
+			effLbl.Text = t.Effect(l)
+			buyTxt.Text = "MAXIMUM"
+			setButtonColor(buyBtn, GREY)
+		else
+			effLbl.Text = (if l > 0 then t.Effect(l) .. " → " else "") .. t.Effect(l + 1)
+			buyTxt.Text = "Améliorer (🎟️ " .. Config.TalentCost(t, l) .. ")"
+			setButtonColor(buyBtn, if canBuy then Col.Green else GREY)
+		end
+	end
+
+	buyBtn.Activated:Connect(function()
+		if act("BuyTalent", selected) then
+			play("Buy", 1.1)
+			local n = nodes[selected]
+			n.Scale.Scale = 1.3
+			TweenService:Create(n.Scale, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Scale = 1.05 }):Play()
+		end
+	end)
 
 	onData(function()
 		ticketsLbl.Text = "🎟️ " .. data.Tickets .. " tickets"
-		local canBuyAny = false
+		local anyBuy = false
 		for id, n in nodes do
 			local t = n.Talent
-			local l = data.Talents[id] or 0
-			local unlocked = t.Requires == nil or (data.Talents[t.Requires] or 0) > 0
+			local l, unlocked, canBuy = state(t)
 			n.Level.Text = l .. "/" .. t.Max
 			n.Icon.Text = if unlocked then t.Icon else "❓"
-			n.Cost.Text = if l >= t.Max then "MAX" else "🎟️" .. t.Cost
-			setButtonColor(n.Button, if unlocked then t.Color else Color3.fromRGB(70, 72, 100))
-			if unlocked and l < t.Max and data.Tickets >= t.Cost then
-				canBuyAny = true
+			n.Cost.Text = if l >= t.Max then "MAX" else "🎟️" .. Config.TalentCost(t, l)
+			local border = if id == selected then Color3.new(1, 1, 1)
+				elseif l >= t.Max then Col.Gold
+				elseif canBuy then Color3.fromRGB(140, 255, 140)
+				else Color3.fromRGB(14, 14, 32)
+			n.SetColors(if unlocked then (if l > 0 then t.Color else darker(t.Color, 0.55)) else GREY, border)
+			if canBuy then
+				anyBuy = true
+			end
+			local link = tree:FindFirstChild("Lien_" .. id) :: Frame?
+			if link then
+				link.BackgroundColor3 = if l > 0 then t.Color else Color3.fromRGB(70, 76, 130)
 			end
 		end
-		menuBadges.Talents.Visible = canBuyAny
+		setBadge("Talents", anyBuy)
+		refreshInfo()
 	end)
 end
 
 ---------------------------------------------------------------------
--- RUNES
+-- RUNES : tirage, emplacements, inventaire, fusion
 ---------------------------------------------------------------------
-local rollRune: () -> ()
+local function runeInfo(key: string): any
+	local rt, tier = Config.ParseRune(key)
+	if not rt then
+		return nil
+	end
+	return { Type = rt, Tier = tier, Rarity = Config.Rarities[tier], Text = rt.Format(rt.Values[tier]) }
+end
+
+local function runeCard(parent: Instance, key: string?, size: Vector2, z: number): Frame
+	local info = key and runeInfo(key)
+	local color = if info then info.Rarity.Color else Color3.fromRGB(55, 58, 95)
+	local card = new("Frame", {
+		Size = UDim2.fromOffset(size.X, size.Y),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		ZIndex = z,
+		Parent = parent,
+	}, { corner(0.14), borderStroke(4, darker(color, 0.45)), gradient(lighter(color, 0.25), darker(color, 0.7)) })
+	if info then
+		label(info.Type.Icon, { Size = UDim2.fromScale(0.5, 0.36), Position = UDim2.fromScale(0.25, 0.08), ZIndex = z + 1, Parent = card })
+		label(info.Rarity.Name, { Size = UDim2.fromScale(0.9, 0.15), Position = UDim2.fromScale(0.05, 0.47), ZIndex = z + 1, Parent = card })
+		label(info.Text, { Size = UDim2.fromScale(0.92, 0.14), Position = UDim2.fromScale(0.04, 0.64), TextColor3 = Color3.fromRGB(230, 255, 200), ZIndex = z + 1, Parent = card })
+	else
+		label("+", { Size = UDim2.fromScale(0.5, 0.5), Position = UDim2.fromScale(0.25, 0.2), TextColor3 = Color3.fromRGB(150, 155, 200), ZIndex = z + 1, Parent = card })
+	end
+	return card
+end
+
 do
-	local _, body = makePanel("Runes", "🔮 Runes", Col.Purple)
+	local _, body = makePanel("Runes", "🔮 Runes", Col.Purple, Vector2.new(940, 620))
+	local left = new("Frame", { Size = UDim2.new(0, 300, 1, 0), BackgroundColor3 = Color3.fromRGB(18, 20, 46), BackgroundTransparency = 0.2, ZIndex = 11, Parent = body }, {
+		corner(0.05),
+	})
 	local orb = new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromOffset(170, 170),
-		Size = UDim2.fromOffset(220, 220),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 12),
+		Size = UDim2.fromOffset(150, 150),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		ZIndex = 12,
-		Parent = body,
-	}, { corner(1), borderStroke(6, Color3.fromRGB(30, 20, 60)), gradient(Color3.fromRGB(120, 230, 255), Col.PurpleDark) })
-	local orbIcon = label("🔮", { Size = UDim2.fromScale(0.6, 0.6), Position = UDim2.fromScale(0.2, 0.15), ZIndex = 13, Parent = orb })
-	local orbName = label("Aucune rune", { Size = UDim2.fromScale(0.9, 0.16), Position = UDim2.fromScale(0.05, 0.76), ZIndex = 13, Parent = orb })
-	local bonusLbl = label("Bonus : x1", { Size = UDim2.fromOffset(300, 34), Position = UDim2.fromOffset(20, 300), ZIndex = 12, TextColor3 = Col.Gold, Parent = body })
-	local rollBtn, rollTxt = button("Tirer (400)", Col.Green, { Size = UDim2.fromOffset(300, 70), Position = UDim2.fromOffset(20, 345), ZIndex = 12, Parent = body })
-	rollTxt.ZIndex = 13
-
-	local list = new("Frame", {
-		Position = UDim2.fromOffset(360, 0),
-		Size = UDim2.new(1, -360, 1, -10),
-		BackgroundTransparency = 1,
-		ZIndex = 12,
-		Parent = body,
-	}, { new("UIListLayout", { Padding = UDim.new(0, 10) }) })
-	local rows = {}
+		Parent = left,
+	}, { corner(1), borderStroke(6, Color3.fromRGB(30, 20, 60)), gradient(Color3.fromRGB(140, 235, 255), Col.PurpleDark) })
+	label("🔮", { Size = UDim2.fromScale(0.6, 0.6), Position = UDim2.fromScale(0.2, 0.2), ZIndex = 13, Parent = orb })
+	local orbScale = new("UIScale", { Parent = orb })
+	local luckLbl = label("Chance x1", { Size = UDim2.new(0.9, 0, 0, 26), Position = UDim2.new(0.05, 0, 0, 170), TextColor3 = Color3.fromRGB(150, 255, 200), ZIndex = 12, Parent = left })
+	local roll1, roll1Txt = button("Tirer x1", Col.Green, { Size = UDim2.new(0.9, 0, 0, 54), Position = UDim2.new(0.05, 0, 0, 202), ZIndex = 12, Parent = left })
+	local roll5, roll5Txt = button("Tirer x5", Col.Blue, { Size = UDim2.new(0.9, 0, 0, 54), Position = UDim2.new(0.05, 0, 0, 262), ZIndex = 12, Parent = left })
+	local bestBtn, bestTxt = button("Équiper le meilleur", Col.Orange, { Size = UDim2.new(0.9, 0, 0, 44), Position = UDim2.new(0.05, 0, 0, 322), ZIndex = 12, Parent = left })
+	roll1Txt.ZIndex = 13
+	roll5Txt.ZIndex = 13
+	bestTxt.ZIndex = 13
+	local chances = new("Frame", { Size = UDim2.new(0.9, 0, 0, 120), Position = UDim2.new(0.05, 0, 0, 374), BackgroundTransparency = 1, ZIndex = 12, Parent = left }, {
+		new("UIListLayout", { Padding = UDim.new(0, 2) }),
+	})
+	local chanceRows = {}
 	for i, r in Config.Rarities do
-		local row = new("Frame", {
-			LayoutOrder = i,
-			Size = UDim2.new(1, 0, 0, 68),
-			BackgroundColor3 = r.Color,
-			ZIndex = 12,
-			Parent = list,
-		}, { corner(0.3), borderStroke(3, darker(r.Color, 0.45)) })
-		label(r.Name, { Size = UDim2.new(0.4, 0, 0.6, 0), Position = UDim2.fromScale(0.04, 0.2), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = row })
-		local chance = label("", { Size = UDim2.new(0.25, 0, 0.5, 0), Position = UDim2.fromScale(0.42, 0.25), ZIndex = 13, Parent = row })
-		local owned = label("", { Size = UDim2.new(0.28, 0, 0.5, 0), Position = UDim2.fromScale(0.68, 0.25), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13, Parent = row })
-		rows[r.Id] = { Chance = chance, Owned = owned, Rarity = r }
+		local row = new("Frame", { LayoutOrder = i, Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, ZIndex = 12, Parent = chances })
+		label(r.Name, { Size = UDim2.fromScale(0.6, 1), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = r.Color, ZIndex = 13, Parent = row })
+		chanceRows[i] = label("", { Size = UDim2.fromScale(0.4, 1), Position = UDim2.fromScale(0.6, 0), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 13, Parent = row })
 	end
 
+	local right = new("Frame", { Position = UDim2.new(0, 316, 0, 0), Size = UDim2.new(1, -316, 1, 0), BackgroundTransparency = 1, ZIndex = 11, Parent = body })
+	local slotTitle = label("Runes équipées", { Size = UDim2.new(0.6, 0, 0, 28), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 12, Parent = right })
+	local bonusLbl = label("", { Size = UDim2.new(0.4, 0, 0, 28), Position = UDim2.fromScale(0.6, 0), TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = Col.Gold, ZIndex = 12, Parent = right })
+	local slotRow = new("Frame", { Position = UDim2.new(0, 0, 0, 34), Size = UDim2.new(1, 0, 0, 120), BackgroundTransparency = 1, ZIndex = 12, Parent = right }, {
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }),
+	})
+	label("Inventaire  (clic = équiper • 5 identiques = fusion)", {
+		Size = UDim2.new(1, 0, 0, 24),
+		Position = UDim2.new(0, 0, 0, 162),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = Color3.fromRGB(190, 195, 240),
+		ZIndex = 12,
+		Parent = right,
+	})
+	local inv = new("ScrollingFrame", {
+		Position = UDim2.new(0, 0, 0, 192),
+		Size = UDim2.new(1, 0, 1, -192),
+		BackgroundColor3 = Color3.fromRGB(18, 20, 46),
+		BackgroundTransparency = 0.2,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 8,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		ZIndex = 12,
+		Parent = right,
+	}, {
+		corner(0.04),
+		new("UIGridLayout", { CellSize = UDim2.fromOffset(110, 140), CellPadding = UDim2.fromOffset(10, 10), SortOrder = Enum.SortOrder.LayoutOrder }),
+		new("UIPadding", { PaddingTop = UDim.new(0, 10), PaddingLeft = UDim.new(0, 10) }),
+	})
+	local emptyLbl = label("Aucune rune… Tire ta première rune à gauche !", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0, 340),
+		Size = UDim2.new(0.9, 0, 0, 30),
+		TextColor3 = Color3.fromRGB(170, 175, 220),
+		ZIndex = 14,
+		Parent = right,
+	})
+
+	-- révélation des tirages
+	local reveal = new("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.fromRGB(10, 10, 25),
+		BackgroundTransparency = 0.2,
+		Visible = false,
+		ZIndex = 40,
+		Parent = body,
+	}, { corner(0.04) })
+	local revealRow = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.44), Size = UDim2.new(1, 0, 0, 200), BackgroundTransparency = 1, ZIndex = 41, Parent = reveal }, {
+		new("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			HorizontalAlignment = Enum.HorizontalAlignment.Center,
+			VerticalAlignment = Enum.VerticalAlignment.Center,
+			Padding = UDim.new(0, 14),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}),
+	})
+	local _, okTxt = button("Super !", Col.Green, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.78, 0), Size = UDim2.fromOffset(220, 60), ZIndex = 41, Parent = reveal }, function()
+		reveal.Visible = false
+	end)
+	okTxt.ZIndex = 42
+
 	local rolling = false
-	rollRune = function()
+	local function doRoll(n: number)
 		if rolling then
 			return
 		end
 		rolling = true
-		local ok, picked = act("RollRune")
-		if ok and picked then
-			-- petite animation de roulette
-			for i = 1, 14 do
-				local r = Config.Rarities[(i % #Config.Rarities) + 1]
-				orb.BackgroundColor3 = r.Color
-				orbName.Text = r.Name
-				play("Hit", 1 + i * 0.05)
-				task.wait(0.04 + i * 0.008)
+		local ok, results = act("RollRune", n)
+		if ok and type(results) == "table" then
+			for i = 1, 10 do
+				orbScale.Scale = 1 + (i % 2) * 0.08
+				play("UI", 0.8 + i * 0.06)
+				task.wait(0.05 + i * 0.006)
 			end
-			local rar
-			for _, r in Config.Rarities do
-				if r.Id == picked then
-					rar = r
+			orbScale.Scale = 1
+			for _, c in revealRow:GetChildren() do
+				if c:IsA("GuiObject") then
+					c:Destroy()
 				end
 			end
-			if rar then
-				orbName.Text = rar.Name .. " !"
-				local g = orb:FindFirstChildOfClass("UIGradient") :: UIGradient
-				g.Color = ColorSequence.new(rar.Color:Lerp(Color3.new(1, 1, 1), 0.4), rar.Color)
-				toast("🔮 Rune " .. rar.Name .. " obtenue !", rar.Color)
-				local sc = orb:FindFirstChildOfClass("UIScale") or new("UIScale", { Parent = orb })
-				sc.Scale = 1.3
-				TweenService:Create(sc, TweenInfo.new(0.4, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+			reveal.Visible = true
+			local bestTier = 1
+			for i, key in results do
+				local card = runeCard(revealRow, key, Vector2.new(140, 180), 42)
+				card.LayoutOrder = i
+				local sc = new("UIScale", { Scale = 0, Parent = card })
+				task.delay(i * 0.18, function()
+					TweenService:Create(sc, TweenInfo.new(0.4, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+					play("Coin", 0.8 + i * 0.1)
+				end)
+				local info = runeInfo(key)
+				if info and info.Tier > bestTier then
+					bestTier = info.Tier
+				end
 			end
-			play("Buy", 0.8)
+			if bestTier >= 4 then
+				task.delay(#results * 0.18 + 0.2, function()
+					toast("✨ Incroyable ! Rune " .. Config.Rarities[bestTier].Name .. " !", Config.Rarities[bestTier].Color)
+				end)
+			end
 		end
 		rolling = false
 	end
-	rollBtn.Activated:Connect(rollRune)
+	roll1.Activated:Connect(function()
+		doRoll(1)
+	end)
+	roll5.Activated:Connect(function()
+		doRoll(5)
+	end)
+	bestBtn.Activated:Connect(function()
+		act("EquipBest")
+	end)
 
+	local lastSig = ""
 	onData(function()
 		local cost = Config.RuneRollCost(data.Prestige)
-		rollTxt.Text = "Tirer (" .. fmt(cost) .. " 🪙)"
-		setButtonColor(rollBtn, if data.Coins >= cost then Col.Green else Color3.fromRGB(110, 110, 130))
-		local best = Config.BestRune(data)
-		bonusLbl.Text = "Bonus actif : x" .. (if best then best.Mult else 1) .. " pièces"
-		if best and not rolling then
-			orbName.Text = best.Name
-			local g = orb:FindFirstChildOfClass("UIGradient") :: UIGradient
-			g.Color = ColorSequence.new(best.Color:Lerp(Color3.new(1, 1, 1), 0.4), best.Color)
+		roll1Txt.Text = "Tirer x1  (" .. fmt(cost) .. ")"
+		roll5Txt.Text = "Tirer x5  (" .. fmt(cost * 5) .. ")"
+		setButtonColor(roll1, if data.Coins >= cost then Col.Green else GREY)
+		setButtonColor(roll5, if data.Coins >= cost * 5 then Col.Blue else GREY)
+		luckLbl.Text = "🍀 Chance des runes x" .. string.format("%.2f", Config.RuneLuck(data))
+		local w, total = Config.RarityWeights(data)
+		for i in Config.Rarities do
+			chanceRows[i].Text = string.format("%.2f%%", w[i] / total * 100)
 		end
-		local luck = Config.RuneLuck(data)
-		local total = 0
-		for i, r in Config.Rarities do
-			total += if i == 1 then r.Weight else r.Weight * luck
+		local slots = Config.RuneSlots(data)
+		slotTitle.Text = "Runes équipées (" .. #data.Equipped .. "/" .. slots .. ")"
+		bonusLbl.Text = "Pièces x" .. string.format("%.2f", Config.RuneStat(data, "Coins"))
+
+		-- on ne reconstruit les cartes que si quelque chose a changé
+		local keys = {}
+		for k, n in data.Runes do
+			table.insert(keys, k .. "=" .. n)
 		end
-		for i, r in Config.Rarities do
-			local w = if i == 1 then r.Weight else r.Weight * luck
-			rows[r.Id].Chance.Text = string.format("%.1f%%", w / total * 100)
-			rows[r.Id].Owned.Text = "x" .. (data.Runes[r.Id] or 0)
+		table.sort(keys)
+		local sig = table.concat(keys, ",") .. "|" .. table.concat(data.Equipped, ",") .. "|" .. slots
+		if sig == lastSig then
+			return
 		end
-		local _ = orbIcon
+		lastSig = sig
+
+		for _, c in slotRow:GetChildren() do
+			if c:IsA("GuiObject") then
+				c:Destroy()
+			end
+		end
+		for i = 1, slots do
+			local key = data.Equipped[i]
+			local card = runeCard(slotRow, key, Vector2.new(96, 116), 13)
+			card.LayoutOrder = i
+			if key then
+				local b = new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 16, Parent = card })
+				b.Activated:Connect(function()
+					play("UI")
+					act("UnequipSlot", i)
+				end)
+			end
+		end
+
+		for _, c in inv:GetChildren() do
+			if c:IsA("GuiObject") then
+				c:Destroy()
+			end
+		end
+		local sorted = {}
+		for k, n in data.Runes do
+			if n > 0 then
+				table.insert(sorted, k)
+			end
+		end
+		emptyLbl.Visible = #sorted == 0
+		table.sort(sorted, function(a, b)
+			local ia, ib = runeInfo(a), runeInfo(b)
+			if not ia or not ib then
+				return a < b
+			end
+			if ia.Tier ~= ib.Tier then
+				return ia.Tier > ib.Tier
+			end
+			return a < b
+		end)
+		for i, key in sorted do
+			local count = data.Runes[key]
+			local card = runeCard(inv, key, Vector2.new(110, 140), 13)
+			card.LayoutOrder = i
+			label("x" .. count, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 4), Size = UDim2.fromOffset(44, 22), ZIndex = 15, Parent = card })
+			local eq = 0
+			for _, k in data.Equipped do
+				if k == key then
+					eq += 1
+				end
+			end
+			if eq > 0 then
+				label("✔", { Position = UDim2.fromOffset(6, 4), Size = UDim2.fromOffset(22, 22), TextColor3 = Col.Green, ZIndex = 15, Parent = card })
+				local st = card:FindFirstChildOfClass("UIStroke") :: UIStroke
+				st.Color = Col.Gold
+				st.Thickness = 5
+			end
+			local b = new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0.8, 0), ZIndex = 16, Parent = card })
+			b.Activated:Connect(function()
+				play("UI")
+				act("EquipRune", key)
+			end)
+			local info = runeInfo(key)
+			if info and count >= Config.RuneFuseAmount and info.Tier < #Config.Rarities then
+				local _, ft = button("Fusion", Col.Pink, { Size = UDim2.new(0.86, 0, 0, 24), Position = UDim2.new(0.07, 0, 1, -28), ZIndex = 17, Parent = card }, function()
+					if act("FuseRune", key) then
+						play("Buy", 1.3)
+					end
+				end)
+				ft.ZIndex = 18
+			end
+		end
 	end)
 end
 
 ---------------------------------------------------------------------
--- QUÊTES (liste) / STATS / RÉGLAGES
+-- QUÊTES / STATS / RÉGLAGES
 ---------------------------------------------------------------------
 do
 	local _, body = makePanel("Quetes", "📜 Quêtes", Col.Gold)
-	local list = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 12, Parent = body }, {
-		new("UIListLayout", { Padding = UDim.new(0, 10) }),
-	})
+	local list = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 12, Parent = body }, { new("UIListLayout", { Padding = UDim.new(0, 10) }) })
 	local rows = {}
 	for i = 1, 5 do
-		local row = new("Frame", {
-			LayoutOrder = i,
-			Size = UDim2.new(1, 0, 0, 70),
-			BackgroundColor3 = Col.NavyLight,
-			ZIndex = 12,
-			Parent = list,
-		}, { corner(0.3), borderStroke(3, Color3.fromRGB(15, 15, 35)) })
-		local t = label("", { Size = UDim2.new(0.66, 0, 0.5, 0), Position = UDim2.fromScale(0.03, 0.25), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = row })
-		local r = label("", { Size = UDim2.new(0.3, 0, 0.5, 0), Position = UDim2.fromScale(0.67, 0.25), TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = Col.Gold, ZIndex = 13, Parent = row })
+		local row = new("Frame", { LayoutOrder = i, Size = UDim2.new(1, 0, 0, 72), BackgroundColor3 = Col.NavyLight, ZIndex = 12, Parent = list }, {
+			corner(0.3),
+			borderStroke(3, Color3.fromRGB(15, 15, 35)),
+		})
+		local t = label("", { Size = UDim2.new(0.68, 0, 0.5, 0), Position = UDim2.fromScale(0.03, 0.25), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = row })
+		local r = label("", { Size = UDim2.new(0.26, 0, 0.5, 0), Position = UDim2.fromScale(0.71, 0.25), TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = Col.Gold, ZIndex = 13, Parent = row })
 		rows[i] = { Frame = row, Text = t, Reward = r }
 	end
 	onData(function()
@@ -2291,74 +3421,158 @@ end
 
 do
 	local _, body = makePanel("Stats", "📊 Statistiques", Col.Blue)
-	local txt = label("", {
-		Size = UDim2.fromScale(1, 1),
-		TextScaled = false,
-		TextSize = 30,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
-		ZIndex = 12,
-		Parent = body,
+	local grid = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 12, Parent = body }, {
+		new("UIGridLayout", { CellSize = UDim2.new(0.5, -8, 0, 66), CellPadding = UDim2.fromOffset(12, 10), SortOrder = Enum.SortOrder.LayoutOrder }),
 	})
-	txt.RichText = true
+	local stats = {
+		{ "💰", "Pièces totales", function() return fmt(data.TotalCoins) end },
+		{ "🪙", "Valeur d'une pièce", function() return fmt(Config.CoinValue(data, serverNow())) end },
+		{ "✖️", "Multiplicateur", function() return "x" .. string.format("%.2f", Config.CoinMultiplier(data, serverNow())) end },
+		{ "🍀", "Chance de jackpot", function() return string.format("%.1f%%", Config.JackpotChance(data) * 100) end },
+		{ "💎", "Valeur jackpot", function() return "x" .. Config.JackpotMult(data) end },
+		{ "⏳", "Délai des chutes", function() return string.format("%.2fs", Config.DropInterval(data)) end },
+		{ "👊", "Dégâts par coup", function() return tostring(Config.Damage(data)) end },
+		{ "🧲", "Portée de l'aimant", function() return math.floor(Config.MagnetRange(data)) .. " studs" end },
+		{ "📦", "Pièces max au sol", function() return tostring(Config.CoinLimit(data)) end },
+		{ "🎁", "Coffres ouverts", function() return fmt(data.Stats.ChestsOpened or 0) end },
+	}
+	local vals = {}
+	for i, st in stats do
+		local cell = new("Frame", { LayoutOrder = i, BackgroundColor3 = Col.NavyLight, ZIndex = 12, Parent = grid }, { corner(0.3) })
+		label(st[1], { Size = UDim2.fromOffset(44, 44), Position = UDim2.fromOffset(10, 11), ZIndex = 13, Parent = cell })
+		label(st[2], { Size = UDim2.new(0.5, 0, 0, 26), Position = UDim2.fromOffset(62, 20), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Color3.fromRGB(190, 200, 240), ZIndex = 13, Parent = cell })
+		vals[i] = label("", { Size = UDim2.new(0.34, 0, 0, 32), Position = UDim2.new(0.63, 0, 0, 17), TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = Col.Gold, ZIndex = 13, Parent = cell })
+	end
 	onData(function()
-		local now = os.time() + timeOffset
-		local lines = {
-			"💰 Pièces totales : <font color='#FFD60A'>" .. fmt(data.TotalCoins) .. "</font>",
-			"🪙 Valeur d'une pièce : " .. fmt(Config.CoinValue(data, now)),
-			"✖️ Multiplicateur total : x" .. string.format("%.2f", Config.CoinMultiplier(data, now)),
-			"🍀 Chance de jackpot : " .. string.format("%.1f%%", Config.JackpotChance(data) * 100),
-			"🧲 Portée de l'aimant : " .. math.floor(Config.MagnetRange(data)) .. " studs",
-			"📦 Pièces max au sol : " .. Config.CoinLimit(data),
-			"👊 Coups donnés : " .. fmt(data.Stats.Clicks or 0),
-			"🎁 Coffres ouverts : " .. fmt(data.Stats.ChestsOpened or 0),
-			"⬆️ Prestige : " .. data.Prestige,
-		}
-		txt.Text = table.concat(lines, "\n")
+		if not panels.Stats.Visible then
+			return
+		end
+		for i, st in stats do
+			vals[i].Text = st[3]()
+		end
+	end)
+	panels.Stats:GetPropertyChangedSignal("Visible"):Connect(function()
+		if panels.Stats.Visible and data then
+			for i, st in stats do
+				vals[i].Text = st[3]()
+			end
+		end
 	end)
 end
 
+local music = new("Sound", { Name = "MusiqueJazz", Volume = Config.MusicVolume, Looped = false, Parent = SoundService })
 do
-	local _, body = makePanel("Parametres", "⚙️ Réglages", Color3.fromRGB(110, 120, 160))
-	local list = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 12, Parent = body }, {
-		new("UIListLayout", { Padding = UDim.new(0, 14) }),
-	})
+	local _, body = makePanel("Parametres", "⚙️ Réglages", Color3.fromRGB(110, 120, 160), Vector2.new(700, 500))
+	local list = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 12, Parent = body }, { new("UIListLayout", { Padding = UDim.new(0, 12) }) })
 	local opts = {
-		{ Key = "Sound", Name = "🔊 Sons" },
+		{ Key = "Music", Name = "🎷 Musique jazz" },
+		{ Key = "Sound", Name = "🔊 Effets sonores" },
 		{ Key = "DamageNumbers", Name = "💢 Chiffres de dégâts" },
 		{ Key = "Particles", Name = "✨ Particules" },
 	}
 	for i, o in opts do
-		local row = new("Frame", { LayoutOrder = i, Size = UDim2.new(1, 0, 0, 80), BackgroundColor3 = Col.NavyLight, ZIndex = 12, Parent = list }, {
-			corner(0.3),
-		})
-		label(o.Name, { Size = UDim2.new(0.6, 0, 0.55, 0), Position = UDim2.fromScale(0.04, 0.22), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = row })
-		local b: TextButton
-		local txt: TextLabel
-		b, txt = button("ON", Col.Green, { Size = UDim2.fromOffset(150, 60), Position = UDim2.new(1, -170, 0.5, -30), ZIndex = 13, Parent = row }, function()
-			(settings :: any)[o.Key] = not (settings :: any)[o.Key]
-			local on = (settings :: any)[o.Key]
-			txt.Text = if on then "ON" else "OFF"
-			setButtonColor(b, if on then Col.Green else Col.Red)
+		local row = new("Frame", { LayoutOrder = i, Size = UDim2.new(1, 0, 0, 76), BackgroundColor3 = Col.NavyLight, ZIndex = 12, Parent = list }, { corner(0.3) })
+		label(o.Name, { Size = UDim2.new(0.6, 0, 0.5, 0), Position = UDim2.fromScale(0.04, 0.25), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13, Parent = row })
+		local b, txt
+		b, txt = button("ON", Col.Green, { Size = UDim2.fromOffset(140, 56), Position = UDim2.new(1, -160, 0.5, -28), ZIndex = 13, Parent = row }, function()
+			local s = settings :: any
+			s[o.Key] = not s[o.Key]
+			txt.Text = if s[o.Key] then "ON" else "OFF"
+			setButtonColor(b, if s[o.Key] then Col.Green else Col.Red)
+			if o.Key == "Music" then
+				music.Volume = if s.Music then Config.MusicVolume else 0
+			end
 		end)
 		txt.ZIndex = 14
 	end
 end
 
 ---------------------------------------------------------------------
+-- PANNEAU ADMIN (visible seulement pour les admins)
+---------------------------------------------------------------------
+if isAdmin then
+	local _, body = makePanel("Admin", "🛡️ Panneau admin", Col.Red, Vector2.new(900, 640))
+	local function box(placeholder: string, x: number, w: number): TextBox
+		return new("TextBox", {
+			PlaceholderText = placeholder,
+			Text = "",
+			Font = FONT,
+			TextSize = 22,
+			TextColor3 = Color3.new(1, 1, 1),
+			PlaceholderColor3 = Color3.fromRGB(150, 155, 200),
+			BackgroundColor3 = Color3.fromRGB(18, 20, 46),
+			ClearTextOnFocus = false,
+			Position = UDim2.fromOffset(x, 0),
+			Size = UDim2.fromOffset(w, 52),
+			ZIndex = 12,
+			Parent = body,
+		}, { corner(0.3), borderStroke(3, Col.Purple) })
+	end
+	local targetBox = box("Joueur (vide = moi)", 0, 300)
+	local valueBox = box("Valeur (ex : 1e6, 5, texte)", 316, 300)
+	label("Écris une valeur puis clique sur une action.", {
+		Position = UDim2.fromOffset(632, 12),
+		Size = UDim2.fromOffset(210, 28),
+		TextColor3 = Color3.fromRGB(190, 195, 240),
+		ZIndex = 12,
+		Parent = body,
+	})
+	local grid = new("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, 68),
+		Size = UDim2.new(1, 0, 1, -68),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 6,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		ZIndex = 12,
+		Parent = body,
+	}, {
+		new("UIGridLayout", { CellSize = UDim2.fromOffset(196, 56), CellPadding = UDim2.fromOffset(12, 12), SortOrder = Enum.SortOrder.LayoutOrder }),
+		new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6) }),
+	})
+	local order = 0
+	local function cmd(text: string, color: Color3, command: string, fixedValue: any?)
+		order += 1
+		local b, t = button(text, color, { ZIndex = 13, Parent = grid }, function()
+			local v = if fixedValue ~= nil then fixedValue else valueBox.Text
+			if act("Admin", command, targetBox.Text, v) then
+				toast("✅ " .. text, Col.GreenDark)
+			end
+		end)
+		b.LayoutOrder = order
+		t.ZIndex = 14
+	end
+	cmd("💰 Donner pièces", Col.Gold, "Coins")
+	cmd("🎟️ Donner tickets", Col.Pink, "Tickets")
+	cmd("⬆️ Fixer prestige", Col.Orange, "Prestige")
+	cmd("📈 Max améliorations", Col.Green, "MaxUpgrades")
+	cmd("🌳 Max talents", Col.GreenDark, "MaxTalents")
+	cmd("🔮 Runes mythiques", Col.Purple, "Mythic")
+	cmd("🧪 Potion x2", Col.Blue, "Potion")
+	cmd("☄️ Météore", Col.OrangeDark, "Meteor")
+	cmd("📢 Annonce", Col.BlueDark, "Announce")
+	cmd("🗑️ Reset données", Col.RedDark, "Reset")
+	for _, e in Config.Events.List do
+		cmd(e.Icon .. " " .. e.Name, e.Color, "Event", e.Id)
+	end
+	cmd("⏹️ Stop événement", GREY, "StopEvent", "")
+end
+
+---------------------------------------------------------------------
 -- PANNEAUX 3D : améliorations ("Cliquez pour acheter")
 ---------------------------------------------------------------------
-local function surface(boardName: string, ppsOverride: number?): SurfaceGui
+local function surface(boardName: string): SurfaceGui
 	local part = Boards:WaitForChild(boardName):WaitForChild("Ecran") :: BasePart
 	return new("SurfaceGui", {
 		Name = boardName .. "Gui",
 		Adornee = part,
 		Face = Enum.NormalId.Front,
 		SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud,
-		PixelsPerStud = ppsOverride or 40,
+		PixelsPerStud = 40,
 		LightInfluence = 0,
 		Brightness = 1.3,
-		MaxDistance = 220,
+		MaxDistance = 200,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		ResetOnSpawn = false,
 		Parent = playerGui,
@@ -2367,73 +3581,47 @@ end
 
 local function buildUpgradeBoard(boardName: string, title: string)
 	local gui = surface(boardName)
-	local titleLbl = label("🪙 " .. title .. " 🪙", {
-		Size = UDim2.new(0.9, 0, 0.13, 0),
-		Position = UDim2.fromScale(0.05, 0.03),
-		TextColor3 = Col.Gold,
-		Parent = gui,
-	})
-	local _ = titleLbl
-	local holder = new("Frame", {
-		Size = UDim2.fromScale(0.94, 0.78),
-		Position = UDim2.fromScale(0.03, 0.19),
-		BackgroundTransparency = 1,
-		Parent = gui,
-	}, {
-		new("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
-			Padding = UDim.new(0.02, 0),
-			HorizontalAlignment = Enum.HorizontalAlignment.Center,
-		}),
+	label("🪙 " .. title .. " 🪙", { Size = UDim2.new(0.9, 0, 0.12, 0), Position = UDim2.fromScale(0.05, 0.03), TextColor3 = Col.Gold, Parent = gui })
+	local holder = new("Frame", { Size = UDim2.fromScale(0.94, 0.76), Position = UDim2.fromScale(0.03, 0.21), BackgroundTransparency = 1, Parent = gui }, {
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0.02, 0), HorizontalAlignment = Enum.HorizontalAlignment.Center }),
 	})
 	local cards = {}
 	for _, u in Config.Upgrades do
 		if u.Board == boardName then
-			local card = new("Frame", {
-				Size = UDim2.fromScale(0.31, 1),
-				BackgroundColor3 = Color3.new(1, 1, 1),
-				Parent = holder,
-			}, { corner(0.08), borderStroke(5, Color3.fromRGB(80, 220, 255)), gradient(Color3.fromRGB(70, 74, 140), Color3.fromRGB(38, 40, 90)) })
+			local card = new("Frame", { Size = UDim2.fromScale(0.31, 1), BackgroundColor3 = Color3.new(1, 1, 1), Parent = holder }, {
+				corner(0.08),
+				borderStroke(5, Color3.fromRGB(80, 220, 255)),
+				gradient(Color3.fromRGB(72, 76, 145), Color3.fromRGB(36, 38, 88)),
+			})
 			label(u.Name, { Size = UDim2.fromScale(0.92, 0.12), Position = UDim2.fromScale(0.04, 0.03), Parent = card })
 			local lvl = label("0/" .. u.Max, { Size = UDim2.fromScale(0.5, 0.09), Position = UDim2.fromScale(0.25, 0.16), TextColor3 = Color3.fromRGB(200, 210, 255), Parent = card })
-			local icon = label(u.Icon, { Size = UDim2.fromScale(0.5, 0.26), Position = UDim2.fromScale(0.25, 0.26), Parent = card })
-			new("UIStroke", { Thickness = 0, Parent = icon })
+			label(u.Icon, { Size = UDim2.fromScale(0.5, 0.26), Position = UDim2.fromScale(0.25, 0.26), Parent = card })
 			local val = label("", { Size = UDim2.fromScale(0.92, 0.1), Position = UDim2.fromScale(0.04, 0.54), Parent = card })
 			local cost = label("", { Size = UDim2.fromScale(0.92, 0.1), Position = UDim2.fromScale(0.04, 0.65), TextColor3 = Col.Gold, Parent = card })
 			local buy, buyTxt = button("Acheter", Col.Green, { Size = UDim2.fromScale(0.44, 0.16), Position = UDim2.fromScale(0.04, 0.8), Parent = card }, function()
 				if act("BuyUpgrade", u.Id, "One") then
-					play("Buy", 1)
+					play("Buy")
 				end
 			end)
-			local max, maxTxt = button("Maximum", Col.Blue, { Size = UDim2.fromScale(0.44, 0.16), Position = UDim2.fromScale(0.52, 0.8), Parent = card }, function()
+			button("Maximum", Col.Blue, { Size = UDim2.fromScale(0.44, 0.16), Position = UDim2.fromScale(0.52, 0.8), Parent = card }, function()
 				if act("BuyUpgrade", u.Id, "Max") then
 					play("Buy", 0.9)
 				end
 			end)
-			local _ = maxTxt
-			-- main qui pointe "Cliquez pour acheter" quand c'est abordable
-			local hint = label("👆 Cliquez pour acheter", {
-				AnchorPoint = Vector2.new(0.5, 1),
-				Size = UDim2.fromScale(1.1, 0.1),
-				Position = UDim2.fromScale(0.5, -0.01),
-				TextColor3 = Col.Gold,
-				Visible = false,
-				Parent = card,
-			})
-			cards[u.Id] = { Card = card, Level = lvl, Value = val, Cost = cost, Buy = buy, BuyTxt = buyTxt, Max = max, Hint = hint, Upgrade = u }
+			local hint = label("👆 Cliquez pour acheter", { AnchorPoint = Vector2.new(0.5, 1), Size = UDim2.fromScale(1.1, 0.1), Position = UDim2.fromScale(0.5, -0.01), TextColor3 = Col.Gold, Visible = false, Parent = card })
+			cards[u.Id] = { Level = lvl, Value = val, Cost = cost, Buy = buy, BuyTxt = buyTxt, Hint = hint, Upgrade = u, Stroke = card:FindFirstChildOfClass("UIStroke") }
 		end
 	end
-
 	local t = 0
 	RunService.RenderStepped:Connect(function(dt)
 		t += dt
 		for _, c in cards do
 			if c.Hint.Visible then
 				c.Hint.Position = UDim2.fromScale(0.5, -0.01 - math.abs(math.sin(t * 4)) * 0.03)
+				c.Stroke.Color = Color3.fromRGB(80, 220, 255):Lerp(Col.Gold, (math.sin(t * 5) + 1) / 2)
 			end
 		end
 	end)
-
 	onData(function()
 		for id, c in cards do
 			local u = c.Upgrade
@@ -2443,16 +3631,20 @@ local function buildUpgradeBoard(boardName: string, title: string)
 				c.Value.Text = u.Format(u.Value(l))
 				c.Cost.Text = "MAXIMUM"
 				c.BuyTxt.Text = "MAX"
-				setButtonColor(c.Buy, Color3.fromRGB(110, 110, 130))
+				setButtonColor(c.Buy, GREY)
 				c.Hint.Visible = false
+				c.Stroke.Color = Col.Gold
 			else
 				local cost = Config.UpgradeCost(u, l)
 				c.Value.Text = u.Format(u.Value(l)) .. " → " .. u.Format(u.Value(l + 1))
 				c.Cost.Text = fmt(cost) .. " pièces"
 				c.BuyTxt.Text = "Acheter"
 				local afford = data.Coins >= cost
-				setButtonColor(c.Buy, if afford then Col.Green else Color3.fromRGB(110, 110, 130))
+				setButtonColor(c.Buy, if afford then Col.Green else GREY)
 				c.Hint.Visible = afford
+				if not afford then
+					c.Stroke.Color = Color3.fromRGB(80, 220, 255)
+				end
 			end
 		end
 	end)
@@ -2461,37 +3653,25 @@ end
 buildUpgradeBoard("Coffre", "Améliorations du coffre")
 buildUpgradeBoard("Joueur", "Améliorations du joueur")
 
--- Panneau de prestige
 do
 	local gui = surface("Prestige")
 	label("⬆️ Prestige ⬆️", { Size = UDim2.fromScale(0.9, 0.14), Position = UDim2.fromScale(0.05, 0.03), TextColor3 = Col.Gold, Parent = gui })
 	local cur = label("Prestige : 0", { Size = UDim2.fromScale(0.8, 0.1), Position = UDim2.fromScale(0.1, 0.18), Parent = gui })
-	local box = new("Frame", {
-		Size = UDim2.fromScale(0.9, 0.36),
-		Position = UDim2.fromScale(0.05, 0.31),
-		BackgroundColor3 = Color3.fromRGB(14, 15, 36),
-		Parent = gui,
-	}, { corner(0.1), borderStroke(3, Col.Purple) })
-	local nextTitle = label("Prestige 1", { Size = UDim2.fromScale(0.9, 0.22), Position = UDim2.fromScale(0.05, 0.05), Parent = box })
-	local rewards = label("", {
-		Size = UDim2.fromScale(0.9, 0.66),
-		Position = UDim2.fromScale(0.05, 0.3),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = Color3.fromRGB(210, 215, 255),
-		Parent = box,
+	local box = new("Frame", { Size = UDim2.fromScale(0.9, 0.36), Position = UDim2.fromScale(0.05, 0.31), BackgroundColor3 = Color3.fromRGB(14, 15, 36), Parent = gui }, {
+		corner(0.1),
+		borderStroke(3, Col.Purple),
 	})
-	local bar = new("Frame", {
-		Size = UDim2.fromScale(0.9, 0.08),
-		Position = UDim2.fromScale(0.05, 0.7),
-		BackgroundColor3 = Color3.fromRGB(14, 15, 36),
-		Parent = gui,
-	}, { corner(0.5), borderStroke(3, Color3.new(0, 0, 0)) })
+	local nextTitle = label("Prestige 1", { Size = UDim2.fromScale(0.9, 0.22), Position = UDim2.fromScale(0.05, 0.05), Parent = box })
+	local rewards = label("", { Size = UDim2.fromScale(0.9, 0.66), Position = UDim2.fromScale(0.05, 0.3), TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Color3.fromRGB(210, 215, 255), Parent = box })
+	local bar = new("Frame", { Size = UDim2.fromScale(0.9, 0.08), Position = UDim2.fromScale(0.05, 0.7), BackgroundColor3 = Color3.fromRGB(14, 15, 36), Parent = gui }, {
+		corner(0.5),
+		borderStroke(3, Color3.new(0, 0, 0)),
+	})
 	local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), Parent = bar }, { corner(0.5), gradient(Color3.fromRGB(255, 200, 120), Col.Orange) })
 	local barTxt = label("", { Size = UDim2.fromScale(1, 0.85), Position = UDim2.fromScale(0, 0.075), ZIndex = 2, Parent = bar })
-	local btn, btnTxt = button("Prestige", Col.Green, { Size = UDim2.fromScale(0.6, 0.12), Position = UDim2.fromScale(0.2, 0.83) }, nil)
-	btn.Parent = gui
 	local confirmAt = 0
-	btn.Activated:Connect(function()
+	local btn, btnTxt
+	btn, btnTxt = button("Prestige", Col.Green, { Size = UDim2.fromScale(0.6, 0.12), Position = UDim2.fromScale(0.2, 0.83), Parent = gui }, function()
 		if os.clock() - confirmAt > 3 then
 			confirmAt = os.clock()
 			btnTxt.Text = "Sûr ? Re-clique !"
@@ -2507,42 +3687,41 @@ do
 		local cost = Config.PrestigeCost(p)
 		cur.Text = "Prestige : " .. p
 		nextTitle.Text = "Prestige " .. (p + 1)
-		rewards.Text = "• x" .. Config.Prestige.MultPerPrestige .. " pièces (total x" .. string.format("%.2f", Config.PrestigeMult(p + 1)) .. ")\n• +"
-			.. Config.PrestigeTickets(p) .. " tickets de talent\n• +5 limite de pièces au sol\n⚠️ Remet pièces et améliorations à 0"
+		rewards.Text = "• x"
+			.. Config.Prestige.MultPerPrestige
+			.. " pièces (total x"
+			.. string.format("%.2f", Config.PrestigeMult(p + 1))
+			.. ")\n• +"
+			.. (Config.PrestigeTickets(p) + Config.Talent(data, "TicketHunter"))
+			.. " tickets de talent\n• +5 pièces max au sol\n⚠️ Remet pièces et améliorations à 0"
 		local ratio = math.clamp(data.Coins / cost, 0, 1)
 		fill.Size = UDim2.fromScale(ratio, 1)
 		barTxt.Text = fmt(data.Coins) .. " / " .. fmt(cost)
 		if os.clock() - confirmAt > 3 then
 			btnTxt.Text = "Prestige (" .. fmt(cost) .. ")"
 		end
-		setButtonColor(btn, if ratio >= 1 then Col.Green else Color3.fromRGB(110, 110, 130))
+		setButtonColor(btn, if ratio >= 1 then Col.Green else GREY)
 	end)
 end
 
 ---------------------------------------------------------------------
--- Barre de vie du coffre (au-dessus du coffre)
+-- Barre de vie du coffre
 ---------------------------------------------------------------------
 local hpGui = new("BillboardGui", {
 	Name = "CoffreHP",
 	Adornee = Chest.PrimaryPart,
 	Size = UDim2.fromOffset(300, 110),
 	StudsOffset = Vector3.new(0, 11, 0),
-	AlwaysOnTop = false,
 	MaxDistance = 160,
 	ResetOnSpawn = false,
 	Parent = playerGui,
 })
 local groundLbl = label("0 pièces au sol", { Size = UDim2.new(1, 0, 0, 32), TextColor3 = Col.Gold, Parent = hpGui })
-local hpBar = new("Frame", {
-	Position = UDim2.fromOffset(20, 40),
-	Size = UDim2.new(1, -40, 0, 50),
-	BackgroundColor3 = Color3.fromRGB(70, 15, 20),
-	Parent = hpGui,
-}, { corner(0.4), borderStroke(4, Color3.fromRGB(30, 5, 10)) })
-local hpFill = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), Parent = hpBar }, {
+local hpBar = new("Frame", { Position = UDim2.fromOffset(20, 40), Size = UDim2.new(1, -40, 0, 50), BackgroundColor3 = Color3.fromRGB(70, 15, 20), Parent = hpGui }, {
 	corner(0.4),
-	gradient(Color3.fromRGB(255, 120, 100), Col.RedDark),
+	borderStroke(4, Color3.fromRGB(30, 5, 10)),
 })
+local hpFill = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), Parent = hpBar }, { corner(0.4), gradient(Color3.fromRGB(255, 120, 100), Col.RedDark) })
 local hpTxt = label("100/100", { Size = UDim2.fromScale(1, 0.8), Position = UDim2.fromScale(0, 0.1), ZIndex = 2, Parent = hpBar })
 
 local function refreshHP()
@@ -2555,20 +3734,21 @@ local function refreshHP()
 end
 
 ---------------------------------------------------------------------
--- Mise à jour du HUD
+-- HUD : mise à jour
 ---------------------------------------------------------------------
 local displayedCoins = 0
+local gains: { { number } } = {}
 
 onData(function()
 	local p = data.Prestige
 	local cost = Config.PrestigeCost(p)
 	local ratio = math.clamp(data.Coins / cost, 0, 1)
-	TweenService:Create(topFill, TweenInfo.new(0.2), { Size = UDim2.fromScale(math.max(ratio, 0.04), 1) }):Play()
+	TweenService:Create(topFill, TweenInfo.new(0.2), { Size = UDim2.fromScale(math.max(ratio, 0.05), 1) }):Play()
 	topText.Text = fmt(data.Coins) .. "/" .. fmt(cost) .. " Pièces"
 	topSub.Text = if ratio >= 1 then "✨ Prestige " .. (p + 1) .. " disponible !" else "Progression vers le prestige " .. (p + 1)
 	ticketText.Text = "🎟️ " .. data.Tickets
+	multText.Text = "✖️ x" .. string.format("%.2f", Config.CoinMultiplier(data, serverNow())) .. " pièces"
 
-	-- quête
 	local q = Config.Quests[data.QuestIndex]
 	if q then
 		questCard.Visible = true
@@ -2579,10 +3759,10 @@ onData(function()
 		local done = prog >= q.Target
 		questReward.Text = if done then "✅ Clique pour réclamer " .. q.Tickets .. " tickets !" else "Récompense : " .. q.Tickets .. " tickets"
 		questIcon.Text = if done then "🎁" else "⬆️"
-		menuBadges.Quetes.Visible = done
+		setBadge("Quetes", done)
 	else
 		questCard.Visible = false
-		menuBadges.Quetes.Visible = false
+		setBadge("Quetes", false)
 	end
 	refreshHP()
 end)
@@ -2599,7 +3779,6 @@ end
 DataSync.OnClientEvent:Connect(function(newData, info)
 	local first = data == nil
 	if data and newData.Prestige ~= data.Prestige then
-		-- prestige : on nettoie les pièces au sol
 		for id, c in coins do
 			c.Part:Destroy()
 			coins[id] = nil
@@ -2614,7 +3793,20 @@ DataSync.OnClientEvent:Connect(function(newData, info)
 	fireListeners()
 end)
 
--- compteur de pièces qui "défile" + minuteur de potion
+-- Événement serveur (attributs sur le dossier Remotes)
+local function refreshEvent()
+	local id = Remotes:GetAttribute("EventId")
+	local eventId = if id and id ~= "" then id else nil
+	if eventId ~= Config.CurrentEvent then
+		Config.CurrentEvent = eventId
+		if data then
+			fireListeners()
+		end
+	end
+end
+Remotes:GetAttributeChangedSignal("EventId"):Connect(refreshEvent)
+refreshEvent()
+
 RunService.RenderStepped:Connect(function(dt)
 	if not data then
 		return
@@ -2625,10 +3817,62 @@ RunService.RenderStepped:Connect(function(dt)
 		displayedCoins = target
 	end
 	coinText.Text = fmt(displayedCoins)
-	local left = data.PotionUntil - (os.time() + timeOffset)
+	local now = serverNow()
+	local left = data.PotionUntil - now
 	boostText.Visible = left > 0
 	if left > 0 then
 		boostText.Text = "🧪 x2 Pièces " .. Config.FormatTime(left)
+	end
+	local g = eventBanner:FindFirstChildOfClass("UIGradient") :: UIGradient
+	local ev = Config.CurrentEvent and Config.EventById[Config.CurrentEvent]
+	if ev then
+		local ends = Remotes:GetAttribute("EventEnds") or now
+		eventText.Text = ev.Icon .. " " .. ev.Name .. " : " .. ev.Desc .. "  ⏱ " .. Config.FormatTime(ends - now)
+		eventBanner.Size = UDim2.fromOffset(760, 42)
+		g.Color = ColorSequence.new(lighter(ev.Color, 0.2), darker(ev.Color, 0.65))
+		g.Rotation = 90 + math.sin(os.clock() * 2) * 20
+	else
+		local nextAt = Remotes:GetAttribute("NextEvent") or now
+		eventText.Text = "🎉 Prochain événement dans " .. Config.FormatTime(nextAt - now)
+		eventBanner.Size = UDim2.fromOffset(420, 34)
+		g.Color = ColorSequence.new(Color3.fromRGB(80, 68, 140), Color3.fromRGB(40, 34, 80))
+		g.Rotation = 90
+	end
+end)
+
+---------------------------------------------------------------------
+-- Musique jazz (liste de lecture aléatoire)
+---------------------------------------------------------------------
+task.spawn(function()
+	local list = table.clone(Config.Music)
+	for i = #list, 2, -1 do
+		local j = math.random(1, i)
+		list[i], list[j] = list[j], list[i]
+	end
+	local idx = 0
+	local failures = 0
+	while #list > 0 do
+		idx = idx % #list + 1
+		music.SoundId = list[idx]
+		pcall(function()
+			ContentProvider:PreloadAsync({ music })
+		end)
+		local t0 = os.clock()
+		while not music.IsLoaded and os.clock() - t0 < 8 do
+			task.wait(0.25)
+		end
+		if music.IsLoaded and music.TimeLength > 0 then
+			failures = 0
+			music:Play()
+			music.Ended:Wait()
+			task.wait(1.5)
+		else
+			failures += 1
+			if failures >= #list then
+				warn("[CoffreInfini] Aucune musique ne se charge : remplace les ID dans Config.Music")
+				break
+			end
+		end
 	end
 end)
 
@@ -2636,24 +3880,23 @@ end)
 -- Pièces physiques + aimant
 ---------------------------------------------------------------------
 local coinFolder = new("Folder", { Name = "MesPieces", Parent = workspace })
-type CoinObj = { Id: string, Part: BasePart, Value: number, Born: number, Pulling: boolean }
-local collectQueue: { string } = {}
 local chestTop = Chest:GetPivot().Position + Vector3.new(0, 9, 0)
+local plotCenter = Chest:GetPivot().Position
 local popupGained = 0
+local gainTimer = 0
 
-local function makeCoin(id: string, value: number, golden: boolean)
+local function makeCoin(id: string, value: number, golden: boolean, origin: Vector3?)
 	local size = if golden then 3.4 else 2.4
 	local p = new("Part", {
 		Name = "Piece",
 		Shape = Enum.PartType.Cylinder,
 		Size = Vector3.new(0.5, size, size),
 		Color = if golden then Color3.fromRGB(255, 240, 120) else Col.Gold,
-		Material = if golden then Enum.Material.Neon else Enum.Material.SmoothPlastic,
-		Reflectance = 0.15,
+		Material = if golden then Enum.Material.Neon else Enum.Material.Metal,
+		Reflectance = 0.2,
 		CanTouch = false,
 		CanQuery = false,
-		CastShadow = true,
-		CFrame = CFrame.new(chestTop) * CFrame.Angles(0, 0, math.rad(90)),
+		CFrame = CFrame.new(origin or chestTop),
 		Parent = coinFolder,
 	})
 	local ang = math.random() * math.pi * 2
@@ -2666,24 +3909,15 @@ local function makeCoin(id: string, value: number, golden: boolean)
 	coins[id] = { Id = id, Part = p, Value = value, Born = os.clock(), Pulling = false }
 end
 
-SpawnCoins.OnClientEvent:Connect(function(batch)
+SpawnCoins.OnClientEvent:Connect(function(batch, origin)
 	for _, c in batch do
-		makeCoin(c[1], c[2], c[3])
+		makeCoin(c[1], c[2], c[3], origin)
 	end
 end)
 
--- popup "+123" près du compteur
-local gainLbl = label("", {
-	AnchorPoint = Vector2.new(1, 0.5),
-	Position = UDim2.new(1, -20, 0.36, -56),
-	Size = UDim2.fromOffset(220, 40),
-	TextColor3 = Col.Gold,
-	TextTransparency = 1,
-	Parent = screen,
-})
-local gainTimer = 0
+local collectQueue: { string } = {}
 
-local function collectCoin(c: CoinObj)
+local function collectCoin(c: any)
 	if c.Pulling then
 		return
 	end
@@ -2704,14 +3938,13 @@ local function collectCoin(c: CoinObj)
 			coins[c.Id] = nil
 			popupGained += c.Value
 			gainTimer = 1.2
-			play("Coin", 1 + math.random() * 0.3)
+			table.insert(gains, { os.clock(), c.Value })
+			play("Coin")
 			coinScale.Scale = 1.12
 			TweenService:Create(coinScale, TweenInfo.new(0.2), { Scale = 1 }):Play()
 			return
 		end
-		local target = hrp.Position
-		local arc = Vector3.new(0, math.sin(alpha * math.pi) * 4, 0)
-		c.Part.Position = start:Lerp(target, alpha * alpha) + arc
+		c.Part.Position = start:Lerp(hrp.Position, alpha * alpha) + Vector3.new(0, math.sin(alpha * math.pi) * 4, 0)
 	end)
 end
 
@@ -2726,12 +3959,10 @@ RunService.Heartbeat:Connect(function(dt)
 	for _, c in coins do
 		if not c.Pulling then
 			local p = c.Part
-			-- les pièces qui tombent trop loin ou sous la map sont ramenées
-			if p.Position.Y < -20 or p.Position.Magnitude > 120 then
+			if p.Position.Y < -20 or (p.Position - plotCenter).Magnitude > 64 then
 				p.AssemblyLinearVelocity = Vector3.zero
 				p.Position = chestTop
 			end
-			-- une fois posées, elles tournent sur elles-mêmes
 			if now - c.Born > 1.6 and not p.Anchored and p.AssemblyLinearVelocity.Magnitude < 2 then
 				p.Anchored = true
 				p.CFrame = CFrame.new(p.Position.X, p.Size.Y / 2 + 0.5, p.Position.Z) * CFrame.Angles(0, math.random() * 6, 0)
@@ -2752,9 +3983,17 @@ RunService.Heartbeat:Connect(function(dt)
 			popupGained = 0
 		end
 	end
+	local total = 0
+	for i = #gains, 1, -1 do
+		if now - gains[i][1] > 10 then
+			table.remove(gains, i)
+		else
+			total += gains[i][2]
+		end
+	end
+	perSecText.Text = "+" .. fmt(total / 10) .. "/s"
 end)
 
--- envoi groupé des pièces ramassées
 task.spawn(function()
 	while true do
 		task.wait(0.2)
@@ -2767,14 +4006,88 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------------
--- Frapper le coffre (clic / toucher)
+-- Météores (événement)
+---------------------------------------------------------------------
+local meteorFolder = new("Folder", { Name = "MesMeteores", Parent = workspace })
+
+SpawnMeteor.OnClientEvent:Connect(function(id: string, pos: Vector3, hits: number)
+	toast("☄️ Un météore arrive sur ta parcelle !", Col.Orange)
+	local rock = new("Part", {
+		Name = "Meteore",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(6, 6, 6),
+		Color = Color3.fromRGB(255, 120, 30),
+		Material = Enum.Material.Neon,
+		Anchored = true,
+		CanCollide = false,
+		CFrame = CFrame.new(pos + Vector3.new(60, 160, -40)),
+		Parent = meteorFolder,
+	})
+	rock:SetAttribute("MeteorId", id)
+	rock:SetAttribute("HitsLeft", hits)
+	new("Fire", { Size = 10, Heat = 15, Color = Color3.fromRGB(255, 150, 40), SecondaryColor = Color3.fromRGB(255, 60, 20), Parent = rock })
+	new("PointLight", { Color = Color3.fromRGB(255, 150, 60), Range = 30, Brightness = 3, Parent = rock })
+	local tw = TweenService:Create(rock, TweenInfo.new(1.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { CFrame = CFrame.new(pos) })
+	tw:Play()
+	tw.Completed:Wait()
+	if not rock.Parent then
+		return
+	end
+	play("Break", 0.6)
+	rock.Material = Enum.Material.Slate
+	rock.Color = Color3.fromRGB(90, 60, 50)
+	local fire = rock:FindFirstChildOfClass("Fire")
+	if fire then
+		fire.Size = 5
+	end
+	new("Part", {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.3, 12, 12),
+		CFrame = CFrame.new(pos.X, 0.45, pos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(255, 140, 40),
+		Material = Enum.Material.Neon,
+		Anchored = true,
+		CanCollide = false,
+		CanQuery = false,
+		Transparency = 0.3,
+		Parent = rock,
+	})
+	local bb = new("BillboardGui", { Size = UDim2.fromOffset(220, 50), StudsOffset = Vector3.new(0, 6, 0), AlwaysOnTop = true, Parent = rock })
+	label("☄️ Frappe-moi ! " .. hits .. " coups", { TextColor3 = Col.Orange, Parent = bb })
+	task.delay(38, function()
+		if rock.Parent then
+			rock:Destroy()
+		end
+	end)
+end)
+
+local function hitMeteor(rock: BasePart)
+	local id = rock:GetAttribute("MeteorId")
+	local left = (rock:GetAttribute("HitsLeft") or 1) - 1
+	rock:SetAttribute("HitsLeft", left)
+	HitMeteor:FireServer(id, rock.Position)
+	play("Hit", 0.8)
+	local bb = rock:FindFirstChildOfClass("BillboardGui")
+	local lbl = bb and bb:FindFirstChildOfClass("TextLabel")
+	if lbl then
+		lbl.Text = "☄️ " .. math.max(0, left) .. " coups"
+	end
+	rock.Size = Vector3.new(7, 7, 7)
+	TweenService:Create(rock, TweenInfo.new(0.15), { Size = Vector3.new(6, 6, 6) }):Play()
+	if left <= 0 then
+		play("Break", 1.2)
+		rock:Destroy()
+	end
+end
+
+---------------------------------------------------------------------
+-- Frapper le coffre / les météores
 ---------------------------------------------------------------------
 local chestBaseCF = Chest:GetPivot()
 local lid = Chest:FindFirstChild("Couvercle") :: Model
 local lidBaseCF = lid and lid:GetPivot()
 local bounce = 0
 local lidOpen = 0
-
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 
@@ -2785,11 +4098,17 @@ local function tryHit(screenPos: Vector2)
 		table.insert(ignore, player.Character)
 	end
 	rayParams.FilterDescendantsInstances = ignore
-	local res = workspace:Raycast(ray.Origin, ray.Direction * 300, rayParams)
-	if res and res.Instance:GetAttribute("IsChest") then
+	local res = workspace:Raycast(ray.Origin, ray.Direction * 400, rayParams)
+	if not res then
+		return
+	end
+	local inst = res.Instance
+	if inst:GetAttribute("MeteorId") then
+		hitMeteor(inst :: BasePart)
+	elseif inst:GetAttribute("IsChest") and inst:IsDescendantOf(Chest) then
 		HitChest:FireServer()
 		bounce = 1
-		play("Hit", 0.9 + math.random() * 0.3)
+		play("Hit")
 	end
 end
 
@@ -2809,16 +4128,12 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	end
 end)
 
--- chiffres de dégâts flottants
 local function damageNumber(dmg: number, crit: boolean)
 	if not settings.DamageNumbers then
 		return
 	end
-	local att = new("Attachment", {
-		WorldPosition = chestTop + Vector3.new(math.random(-4, 4), math.random(0, 2), math.random(-3, 3)),
-		Parent = workspace.Terrain,
-	})
-	local bb = new("BillboardGui", { Adornee = att, Size = UDim2.fromOffset(120, 50), AlwaysOnTop = true, Parent = att })
+	local att = new("Attachment", { WorldPosition = chestTop + Vector3.new(math.random(-4, 4), math.random(0, 2), math.random(-3, 3)), Parent = workspace.Terrain })
+	local bb = new("BillboardGui", { Adornee = att, Size = UDim2.fromOffset(140, 54), AlwaysOnTop = true, Parent = att })
 	local l = label((if crit then "CRIT -" else "-") .. dmg, { TextColor3 = if crit then Col.Orange else Color3.new(1, 1, 1), Parent = bb })
 	TweenService:Create(bb, TweenInfo.new(0.8), { StudsOffset = Vector3.new(0, 4, 0) }):Play()
 	TweenService:Create(l, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { TextTransparency = 1 }):Play()
@@ -2827,6 +4142,7 @@ local function damageNumber(dmg: number, crit: boolean)
 	end)
 end
 
+local burstAtt = new("Attachment", { WorldPosition = chestTop, Parent = workspace.Terrain })
 local burst = new("ParticleEmitter", {
 	Texture = "rbxasset://textures/particles/sparkles_main.dds",
 	Color = ColorSequence.new(Color3.fromRGB(255, 220, 80), Color3.fromRGB(255, 140, 40)),
@@ -2836,23 +4152,47 @@ local burst = new("ParticleEmitter", {
 	SpreadAngle = Vector2.new(180, 180),
 	LightEmission = 1,
 	Rate = 0,
-	Enabled = true,
-	Parent = new("Attachment", { WorldPosition = chestTop, Parent = workspace.Terrain }),
+	Parent = burstAtt,
+})
+local confetti = new("ParticleEmitter", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Col.Pink),
+		ColorSequenceKeypoint.new(0.33, Col.Gold),
+		ColorSequenceKeypoint.new(0.66, Col.Blue),
+		ColorSequenceKeypoint.new(1, Col.Green),
+	}),
+	Size = NumberSequence.new(0.5),
+	Lifetime = NumberRange.new(1.5, 2.5),
+	Speed = NumberRange.new(25, 40),
+	SpreadAngle = Vector2.new(60, 60),
+	EmissionDirection = Enum.NormalId.Top,
+	Acceleration = Vector3.new(0, -30, 0),
+	RotSpeed = NumberRange.new(-200, 200),
+	Rotation = NumberRange.new(0, 360),
+	Rate = 0,
+	Parent = burstAtt,
 })
 
-ChestFx.OnClientEvent:Connect(function(dmg: number, crit: boolean, broke: boolean)
+ChestFx.OnClientEvent:Connect(function(dmg: number, crit: boolean, broke: boolean, isAuto: boolean)
+	if isAuto then
+		bounce = math.max(bounce, 0.6)
+	end
 	damageNumber(dmg, crit)
 	if broke then
 		lidOpen = 1
-		play("Break", 1)
+		play("Break")
 		if settings.Particles then
 			burst:Emit(60)
+			confetti:Emit(80)
 		end
 	end
 end)
 
--- animation du coffre (rebond + couvercle qui s'ouvre)
 local clock = 0
+local crystal = Altar:FindFirstChild("Cristal") :: BasePart?
+local crystalBase = crystal and crystal.CFrame
+local socle = Plot:FindFirstChild("Socle")
+local halo = socle and socle:FindFirstChild("Halo") :: BasePart?
 RunService.RenderStepped:Connect(function(dt)
 	clock += dt
 	bounce = math.max(0, bounce - dt * 6)
@@ -2862,29 +4202,35 @@ RunService.RenderStepped:Connect(function(dt)
 	Chest:PivotTo(chestBaseCF * CFrame.new(0, idle + squash * 0.6, 0) * CFrame.Angles(squash * 0.04, 0, squash * 0.05 * math.sin(clock * 40)))
 	if lid and lidBaseCF then
 		local open = math.sin(math.min(lidOpen, 1) * math.pi / 2)
-		-- charnière à l'arrière du couvercle
 		local hinge = lidBaseCF * CFrame.new(0, -1, -4)
 		local cf = hinge * CFrame.Angles(math.rad(-70) * open, 0, 0) * hinge:Inverse() * lidBaseCF
 		lid:PivotTo(Chest:GetPivot() * chestBaseCF:Inverse() * cf)
 	end
-	-- cristal des runes qui tourne
-	local altar = World:FindFirstChild("AutelRunes")
-	local crystal = altar and altar:FindFirstChild("Cristal") :: BasePart?
-	if crystal then
-		crystal.CFrame = CFrame.new(crystal.Position.X, 7 + math.sin(clock * 1.5) * 0.8, crystal.Position.Z) * CFrame.Angles(0, clock, math.rad(15))
+	if crystal and crystalBase then
+		crystal.CFrame = crystalBase * CFrame.new(0, math.sin(clock * 1.5) * 0.8, 0) * CFrame.Angles(0, clock, 0)
+	end
+	if halo then
+		halo.Transparency = 0.25 + math.sin(clock * 3) * 0.15
 	end
 end)
 
--- coffre (Prompt de l'autel des runes => ouvre le panneau)
-local altar = World:WaitForChild("AutelRunes")
-local prompt = altar:WaitForChild("Cristal"):WaitForChild("OuvrirRunes") :: ProximityPrompt
+local prompt = Altar:WaitForChild("Cristal"):WaitForChild("OuvrirRunes") :: ProximityPrompt
 prompt.Triggered:Connect(function()
 	if openPanel ~= "Runes" then
 		togglePanel("Runes")
 	end
 end)
 
--- Demande la première synchro
+-- on désactive les invites "Runes" des autres parcelles
+for _, other in World:WaitForChild("Parcelles"):GetChildren() do
+	if other ~= Plot then
+		local pr = other:FindFirstChild("OuvrirRunes", true) :: ProximityPrompt?
+		if pr then
+			pr.Enabled = false
+		end
+	end
+end
+
 task.spawn(function()
 	act("Ready")
 end)
